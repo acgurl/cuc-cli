@@ -1,0 +1,255 @@
+'use strict';
+
+const http = require('node:http');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFile } = require('node:child_process');
+
+const CLI_BIN = path.join(__dirname, '..', 'bin', 'cuc.js');
+const DEFAULT_HOST = '127.0.0.1';
+const DEFAULT_PORT = 8787;
+const DEFAULT_TIMEOUT_MS = Number(process.env.CUC_SERVER_TIMEOUT_MS) || 60000;
+const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+
+const ALLOWED_ROOTS = new Set([
+  'status', 'tt', 'timetable', 'card', 'activity', 'act',
+  'msg', 'message', 'inbox', 'visitor', 'visit'
+]);
+
+// 交互式或改变身份的参数不允许从网络传入。
+const BLOCKED_FLAGS = new Set(['web', 'keep', 'user', 'password-stdin', 'help', 'version', 'no-color']);
+const BOOLEAN_FLAGS = new Set(['all']);
+const SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
+const FLAG_PATTERN = /^[a-z][a-z0-9-]*$/;
+
+const INDEX = {
+  name: 'cuc-cli server',
+  auth: 'X-API-Key 或 Authorization: Bearer <key>',
+  usage: 'GET /<命令>/<子命令>?<选项>=<值>',
+  examples: [
+    'GET /status',
+    'GET /tt/today?date=2026-10-24',
+    'GET /card/tx?from=2026-10-01&to=2026-10-24',
+    'GET /activity/show/53',
+    'GET /msg/list?filter=unread&size=10',
+    'GET /visitor/my?status=pending'
+  ],
+  note: '只读；login/logout 不暴露；响应为 CLI --json 的原始输出'
+};
+
+function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function buildArgv(url) {
+  const segments = url.pathname.split('/').filter(Boolean);
+  if (!segments.length) throw httpError(404, '缺少命令');
+  for (let i = 0; i < segments.length; i++) {
+    if (!SEGMENT_PATTERN.test(segments[i])) {
+      throw httpError(400, '非法路径片段：' + segments[i]);
+    }
+  }
+  if (!ALLOWED_ROOTS.has(segments[0])) {
+    throw httpError(404, '未知或不允许的命令：' + segments[0]);
+  }
+
+  const argv = segments.slice();
+  const seen = new Set();
+  for (const entry of url.searchParams) {
+    const name = entry[0];
+    const value = entry[1];
+    if (name === 'json') continue;
+    if (!FLAG_PATTERN.test(name) || BLOCKED_FLAGS.has(name)) {
+      throw httpError(400, '非法选项：--' + name);
+    }
+    if (seen.has(name)) continue;
+    seen.add(name);
+    if (BOOLEAN_FLAGS.has(name)) {
+      if (value === '' || value === '1' || value === 'true') argv.push('--' + name);
+      else if (value !== '0' && value !== 'false') throw httpError(400, '选项 --' + name + ' 只接受 0 或 1');
+      continue;
+    }
+    if (value === '') throw httpError(400, '选项 --' + name + ' 缺少值');
+    argv.push('--' + name, value);
+  }
+  argv.push('--json');
+  return argv;
+}
+
+function hashKey(value) {
+  return crypto.createHash('sha256').update(String(value), 'utf8').digest();
+}
+
+function readKey(req) {
+  const header = req.headers['x-api-key'];
+  if (typeof header === 'string' && header.trim()) return header.trim();
+  const authorization = req.headers.authorization;
+  if (typeof authorization === 'string') {
+    const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
+    if (match) return match[1].trim();
+  }
+  return '';
+}
+
+function authorize(req, expectedKey) {
+  const provided = readKey(req);
+  if (!provided || !expectedKey) return false;
+  return crypto.timingSafeEqual(hashKey(provided), hashKey(expectedKey));
+}
+
+function runCli(argv, options) {
+  const opts = options || {};
+  const env = Object.assign({}, process.env);
+  delete env.CUC_SERVER_KEY;
+  return new Promise(function (resolve) {
+    execFile(process.execPath, [CLI_BIN].concat(argv), {
+      timeout: opts.timeout || DEFAULT_TIMEOUT_MS,
+      maxBuffer: MAX_OUTPUT_BYTES,
+      windowsHide: true,
+      encoding: 'utf8',
+      env: env
+    }, function (error, stdout, stderr) {
+      let code = 0;
+      if (error) {
+        if (error.killed) code = 124;
+        else if (typeof error.code === 'number') code = error.code;
+        else code = -1;
+      }
+      resolve({
+        code: code,
+        stdout: stdout || '',
+        stderr: stderr || '',
+        signal: (error && error.signal) || null
+      });
+    });
+  });
+}
+
+function statusForExit(code) {
+  if (code === 0) return 200;
+  if (code === 2) return 401;
+  if (code === 3) return 502;
+  if (code === 124) return 504;
+  if (code === 130) return 400;
+  if (code === 1) return 400;
+  return 500;
+}
+
+function sendJson(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(text)
+  });
+  res.end(text);
+}
+
+function createHandler(options) {
+  const opts = options || {};
+  const expectedKey = opts.key;
+  const run = opts.runCli || runCli;
+  const timeout = opts.timeout || DEFAULT_TIMEOUT_MS;
+  const logging = opts.log !== false;
+
+  return async function handler(req, res) {
+    const started = Date.now();
+    if (logging) {
+      res.on('finish', function () {
+        const pathname = String(req.url || '/').split('?')[0];
+        process.stderr.write('[cuc-server] ' + req.method + ' ' + pathname + ' ' + res.statusCode + ' ' + (Date.now() - started) + 'ms\n');
+      });
+    }
+
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      return sendJson(res, 405, { error: '只支持 GET' });
+    }
+    if (!authorize(req, expectedKey)) {
+      return sendJson(res, 401, { error: '未授权：缺少或错误的 API Key' });
+    }
+
+    let url;
+    try {
+      url = new URL(req.url || '/', 'http://localhost');
+    } catch (error) {
+      return sendJson(res, 400, { error: '非法 URL' });
+    }
+    if (url.pathname === '/' || url.pathname === '') {
+      return sendJson(res, 200, INDEX);
+    }
+
+    let argv;
+    try {
+      argv = buildArgv(url);
+    } catch (error) {
+      return sendJson(res, error.status || 400, { error: error.message });
+    }
+
+    const result = await run(argv, { timeout: timeout });
+    if (result.code !== 0) {
+      const message = String(result.stderr || '').trim() || '命令执行失败（退出码 ' + result.code + '）';
+      return sendJson(res, statusForExit(result.code), { error: message, exitCode: result.code });
+    }
+
+    const text = String(result.stdout || '').trim();
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch (error) {
+      return sendJson(res, 502, { error: 'CLI 返回了非 JSON 输出', detail: text.slice(0, 2000) });
+    }
+    return sendJson(res, 200, body);
+  };
+}
+
+function createServer(options) {
+  const opts = options || {};
+  const key = opts.key || process.env.CUC_SERVER_KEY;
+  if (!key) throw new Error('缺少 CUC_SERVER_KEY');
+  return http.createServer(createHandler({ key: key, runCli: opts.runCli, timeout: opts.timeout, log: opts.log }));
+}
+
+function main() {
+  let server;
+  try {
+    server = createServer({});
+  } catch (error) {
+    process.stderr.write('cuc-server：' + error.message + '\n');
+    process.exitCode = 1;
+    return;
+  }
+
+  const host = process.env.CUC_SERVER_HOST || DEFAULT_HOST;
+  const port = Number(process.env.CUC_SERVER_PORT) || DEFAULT_PORT;
+
+  server.on('error', function (error) {
+    process.stderr.write('cuc-server 启动失败：' + error.message + '\n');
+    process.exitCode = 1;
+  });
+  server.listen(port, host, function () {
+    process.stderr.write('cuc-server 已启动：http://' + host + ':' + port + '\n');
+    if (host !== '127.0.0.1' && host !== 'localhost') {
+      process.stderr.write('警告：服务监听在 ' + host + '，请确认 CUC_SERVER_KEY 足够随机并已限制网络访问\n');
+    }
+  });
+
+  function shutdown() {
+    server.close(function () { process.exit(0); });
+  }
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+module.exports = {
+  main,
+  createServer,
+  createHandler,
+  buildArgv,
+  authorize,
+  statusForExit,
+  runCli,
+  DEFAULT_HOST,
+  DEFAULT_PORT
+};

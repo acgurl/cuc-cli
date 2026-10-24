@@ -6,6 +6,7 @@
 - 两种登录：终端密码登录、独立浏览器网页登录（支持扫码 / 短信 / 滑块验证）
 - 全程只读：不包含挂失、改密、充值、报名、标记已读、审核等写操作
 - 支持表格输出与 `--json`
+- 可选只读 HTTP 服务与 MCP 工具，供其他设备或 AI 客户端调用
 
 ## 免责声明
 
@@ -255,6 +256,92 @@ cuc status --json
 
 进度信息写入 stderr，不会污染 stdout 的 JSON。
 
+## HTTP 服务
+
+可以把本机已保存的会话包装成只读 HTTP 接口，供局域网内的其他设备或脚本调用。服务本身不做业务处理，只校验自定义 Key，然后把请求转成 CLI 命令并原样返回 `--json` 输出：
+
+```bash
+CUC_SERVER_KEY="$(openssl rand -hex 24)" node bin/cuc-server.js
+# 或
+CUC_SERVER_KEY=... npm run server
+```
+
+```bash
+curl -H "X-API-Key: <KEY>" http://127.0.0.1:8787/tt/today
+curl -H "Authorization: Bearer <KEY>" "http://127.0.0.1:8787/card/tx?from=2026-10-17&to=2026-10-24&size=10"
+```
+
+映射规则：
+
+- 路径段依次是命令、子命令和位置参数：`/activity/show/53` 等价于 `cuc activity show 53`
+- 查询参数转成选项：`/tt/today?date=2026-10-24` 等价于 `cuc tt today --date 2026-10-24`
+- 自动追加 `--json`；`all=1` 这类布尔选项只写键名，`all=0` 表示不传
+- 只开放只读命令；`login`、`logout` 和 `--web`、`--password-stdin`、`--user` 等选项不可用
+- 响应为 CLI 的原始 JSON；失败时返回 `{"error":"...","exitCode":N}`：鉴权失败 401、参数错误 400、上游错误 502、超时 504
+
+服务默认只监听 `127.0.0.1`。需要从其他设备访问时设置 `CUC_SERVER_HOST=0.0.0.0`，并用防火墙限制来源。会话仍保存在运行服务的机器上，登录、登出和重新认证都要在那台机器上完成；每个请求启动一次 CLI，没有后台保活。
+
+长期运行可以用 systemd 托管：
+
+```ini
+[Unit]
+Description=cuc-cli HTTP server
+After=network.target
+
+[Service]
+Environment=CUC_SERVER_KEY=请替换为随机字符串
+Environment=CUC_SERVER_HOST=0.0.0.0
+ExecStart=/usr/bin/node /opt/cuc-cli/bin/cuc-server.js
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### MCP 客户端
+
+`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 6 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
+
+默认使用 stdio，由客户端拉起：
+
+```json
+{
+  "mcpServers": {
+    "cuc": {
+      "command": "node",
+      "args": ["/absolute/path/to/cuc_api/mcp/bin/cuc-mcp.js"],
+      "env": {
+        "CUC_SERVER_URL": "http://127.0.0.1:8787",
+        "CUC_SERVER_KEY": "<与 cuc-server 相同>"
+      }
+    }
+  }
+}
+```
+
+需要远程、浏览器或多客户端并发时，用 HTTP 模式同时提供 Streamable HTTP 与旧版 SSE：
+
+```bash
+CUC_SERVER_KEY="<与 cuc-server 相同>" CUC_MCP_KEY="<随机字符串>" \
+  node mcp/bin/cuc-mcp.js --http
+# 默认 http://127.0.0.1:8788
+# Streamable HTTP: POST /mcp；旧版 SSE: GET /sse + POST /messages
+```
+
+```json
+{
+  "mcpServers": {
+    "cuc": {
+      "type": "http",
+      "url": "http://127.0.0.1:8788/mcp",
+      "headers": { "X-API-Key": "<CUC_MCP_KEY>" }
+    }
+  }
+}
+```
+
+工具调用可通过 SSE 流式返回进度，支持心跳与 `notifications/cancelled` 取消。端点、鉴权、CORS、环境变量与调试方式见 [`mcp/README.md`](mcp/README.md)。
+
 ## 数据与安全
 
 - 所有模块均为只读：活动报名、消息标记已读、访客邀请与审核等写操作都不在 CLI 范围内
@@ -277,6 +364,17 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 | `CUC_USERNAME` | 登录用户名 |
 | `CUC_PASSWORD` | 密码，仅建议在受控的非交互环境使用 |
 | `CUC_BROWSER` | Edge / Chrome 可执行文件路径 |
+| `CUC_SERVER_KEY` | HTTP 服务的 API Key；未设置时 `cuc-server` 拒绝启动 |
+| `CUC_SERVER_HOST` | HTTP 监听地址，默认 `127.0.0.1` |
+| `CUC_SERVER_PORT` | HTTP 监听端口，默认 `8787` |
+| `CUC_SERVER_TIMEOUT_MS` | 单个 CLI 请求超时，默认 `60000` |
+| `CUC_MCP_TRANSPORT` | MCP 传输方式：`stdio`（默认）或 `http` |
+| `CUC_MCP_KEY` | MCP HTTP 模式的 API Key；未设置时回退到 `CUC_SERVER_KEY` |
+| `CUC_MCP_HOST` | MCP HTTP 监听地址，默认 `127.0.0.1` |
+| `CUC_MCP_PORT` | MCP HTTP 监听端口，默认 `8788` |
+| `CUC_MCP_ORIGINS` | MCP HTTP 允许的浏览器来源，逗号分隔 |
+| `CUC_MCP_HEARTBEAT_MS` | MCP SSE 心跳间隔，默认 `15000` |
+| `CUC_MCP_TIMEOUT_MS` | MCP 单次上游调用超时，默认 `90000` |
 
 ## 限制
 
@@ -286,6 +384,8 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 - 密码登录不支持滑块验证码、二次认证、设备绑定等交互步骤，这些情况请使用 `cuc login --web`
 - 会话过期后需要重新登录；可以先用 `cuc status` 确认各站点状态
 - 网页登录使用独立浏览器 profile，不会读取你日常浏览器的 Cookie；`cuc logout` 也不会清除该 profile
+- HTTP 与 MCP 服务只做单账号转发，不提供多用户、权限分级或后台保活；登录与重新认证需在服务所在机器完成
+- MCP HTTP 模式默认只监听回环地址；暴露到局域网或公网前请设置随机性足够的 `CUC_MCP_KEY`、限制来源并配置 `CUC_MCP_ORIGINS`
 
 **校园卡**
 
@@ -318,13 +418,15 @@ npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测
 
 pre-commit 钩子位于 `.githooks/pre-commit`，暂存了 `.js` 或 `package.json` 变更时运行 `npm test`，测试不通过则中止提交。
 
-测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/活动/消息/访客归一化、活动令牌与日历范围、消息列表参数，以及 CLI 参数解析。
+测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/活动/消息/访客归一化、活动令牌与日历范围、消息列表参数、CLI 参数解析、HTTP 服务鉴权与转发，以及 MCP 工具映射、协议处理与 HTTP/SSE 传输。
 
 目录：
 
 ```
 bin/cuc.js              命令入口
+bin/cuc-server.js       HTTP 服务入口
 src/cli.js              命令解析与输出编排
+src/server.js           HTTP 转发与 API Key 鉴权
 src/auth/cas.js         CAS 密码登录
 src/auth/browser.js     独立 Edge + CDP 网页登录
 src/auth/session.js     会话检查
@@ -338,5 +440,13 @@ src/normalize.js        归一化
 src/http.js             带 Cookie 的 HTTP 客户端
 src/cookies.js          CookieJar
 src/store.js            本地会话与配置
+mcp/bin/cuc-mcp.js      MCP 入口（stdio / HTTP 模式）
+mcp/src/tools.js        MCP 工具定义与参数映射
+mcp/src/protocol.js     MCP JSON-RPC 协议处理
+mcp/src/http.js         Streamable HTTP 与旧版 SSE 传输
+mcp/src/client.js       MCP 调用 HTTP 服务的客户端
 tests/                  node:test 单元测试
+mcp/tests/              MCP 单元测试
 ```
+
+MCP 服务只调用 `cuc-server`，不直接访问学校系统；它同样保持零第三方依赖，stdio、Streamable HTTP 与 SSE 都基于 Node 内置模块实现，因此没有 `node_modules` 或 MCP SDK 依赖。

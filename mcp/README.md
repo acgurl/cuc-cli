@@ -1,0 +1,235 @@
+# cuc-cli MCP
+
+把 `cuc-server` 的只读 HTTP 接口封装成 MCP 工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
+
+支持三种传输方式：
+
+- **stdio**（默认）：由客户端拉起进程，按行收发 JSON-RPC
+- **Streamable HTTP**：`POST /mcp`，工具调用可通过 SSE 流式返回进度与结果
+- **旧版 HTTP + SSE**：`GET /sse` 建立事件流，`POST /messages` 发送请求
+
+- 零第三方依赖（HTTP/SSE 使用 Node 内置 `http`），要求 Node.js 22.4+
+- 只调用 `cuc-server`，不直接访问学校系统
+- 只读：工具与 HTTP 服务都不包含报名、标记已读、审核等写操作
+
+## 前置条件
+
+1. 在运行服务的机器上完成登录（`cuc login` 或 `cuc login --web`）。
+2. 启动 HTTP 服务，并记住 Key：
+
+```bash
+CUC_SERVER_KEY="$(openssl rand -hex 24)" node bin/cuc-server.js
+```
+
+## stdio 模式
+
+MCP 服务由客户端通过 stdio 拉起，不需要单独监听端口：
+
+```json
+{
+  "mcpServers": {
+    "cuc": {
+      "command": "node",
+      "args": ["/absolute/path/to/cuc_api/mcp/bin/cuc-mcp.js"],
+      "env": {
+        "CUC_SERVER_URL": "http://127.0.0.1:8787",
+        "CUC_SERVER_KEY": "与 cuc-server 相同的 Key"
+      }
+    }
+  }
+}
+```
+
+Windows 路径建议使用正斜杠，例如 `C:/Users/me/cuc_api/mcp/bin/cuc-mcp.js`。
+
+标准输出只写协议消息（包括进度通知）；启动日志和异常都写到 stderr。
+
+## HTTP 模式
+
+适合远程客户端、浏览器或需要并发连接多个客户端的场景：
+
+```bash
+CUC_SERVER_KEY="<与 cuc-server 相同>" \
+CUC_MCP_KEY="$(openssl rand -hex 24)" \
+node mcp/bin/cuc-mcp.js --http
+```
+
+也可以使用 `npm run mcp:http`，或 `CUC_MCP_TRANSPORT=http` 环境变量。默认监听 `127.0.0.1:8788`，可用 `--host`、`--port` 覆盖。
+
+### 端点
+
+| 端点 | 方法 | 说明 |
+| --- | --- | --- |
+| `/mcp` | `POST` | Streamable HTTP。`Accept` 含 `text/event-stream` 时返回 SSE 流，否则返回普通 JSON |
+| `/mcp` | `GET` | 打开服务端到客户端的 SSE 流（`Accept: text/event-stream`） |
+| `/mcp` | `DELETE` | 结束当前会话 |
+| `/sse` | `GET` | 旧版 SSE：先下发 `endpoint` 事件 |
+| `/messages` | `POST` | 旧版 SSE：携带 `?sessionId=<id>` 提交 JSON-RPC 请求，响应从 `/sse` 流返回 |
+| `/health` | `GET` | 无需鉴权，返回进程与会话数量 |
+| `/` | `GET` | 端点索引 |
+
+所有端点（除 `/health`）都需要 API Key：
+
+```bash
+curl -H "X-API-Key: <CUC_MCP_KEY>" ...
+curl -H "Authorization: Bearer <CUC_MCP_KEY>" ...
+```
+
+旧版 SSE 的 `GET /sse` 无法自定义请求头，可改用查询参数：`/sse?key=<CUC_MCP_KEY>`。查询串可能出现在日志中，建议只在本机或内网使用。
+
+### 客户端配置
+
+支持 Streamable HTTP 的客户端：
+
+```json
+{
+  "mcpServers": {
+    "cuc": {
+      "type": "http",
+      "url": "http://127.0.0.1:8788/mcp",
+      "headers": { "X-API-Key": "<CUC_MCP_KEY>" }
+    }
+  }
+}
+```
+
+Claude Code：
+
+```bash
+claude mcp add --transport http cuc http://127.0.0.1:8788/mcp \
+  --header "X-API-Key: <CUC_MCP_KEY>"
+```
+
+只支持旧版 SSE 的客户端：
+
+```json
+{
+  "mcpServers": {
+    "cuc": {
+      "url": "http://127.0.0.1:8788/sse?key=<CUC_MCP_KEY>"
+    }
+  }
+}
+```
+
+浏览器前端直接连接时，需要把页面来源加入白名单，否则请求返回 403：
+
+```bash
+CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp.js --http
+```
+
+服务端会处理 `OPTIONS` 预检，并放行 `X-API-Key`、`Authorization`、`MCP-Protocol-Version`、`Mcp-Session-Id` 等请求头。
+
+### 流式调用、进度与取消
+
+- **SSE 流式响应**：`POST /mcp` 带 `Accept: application/json, text/event-stream` 时，每个 JSON-RPC 消息以 `event: message` 事件返回
+- **心跳**：调用进行期间每 `CUC_MCP_HEARTBEAT_MS`（默认 15000）毫秒发送 `: ping` 注释，避免反向代理断开连接
+- **进度通知**：客户端在 `tools/call` 的 `params._meta.progressToken` 中提供令牌时，服务端会发送 `notifications/progress`，包含已等待毫秒数与提示文本
+- **取消**：发送 `notifications/cancelled`（`params.requestId` 为原请求 `id`）会中止上游 HTTP 请求，原请求返回 JSON-RPC 错误 `-32800`
+- **会话**：初始化响应通过 `Mcp-Session-Id` 头下发会话 ID，后续请求需携带；空闲会话 30 分钟后清理，`DELETE /mcp` 可立即结束
+- **协议版本**：支持 `2025-06-18`、`2025-03-26`、`2024-11-05`；未知版本回落为 `2025-06-18`
+
+## 环境变量
+
+| 变量 | 模式 | 说明 |
+| --- | --- | --- |
+| `CUC_SERVER_URL` | 全部 | `cuc-server` 地址，默认 `http://127.0.0.1:8787` |
+| `CUC_SERVER_KEY` | 全部 | 必填，与 `cuc-server` 使用同一个 Key |
+| `CUC_MCP_TIMEOUT_MS` | 全部 | 单次上游调用超时，默认 `90000` |
+| `CUC_MCP_TRANSPORT` | 全部 | `stdio`（默认）或 `http` |
+| `CUC_MCP_KEY` | HTTP | MCP 端鉴权 Key；未设置时回退到 `CUC_SERVER_KEY` |
+| `CUC_MCP_HOST` | HTTP | 监听地址，默认 `127.0.0.1` |
+| `CUC_MCP_PORT` | HTTP | 监听端口，默认 `8788` |
+| `CUC_MCP_ORIGINS` | HTTP | 允许的浏览器来源，逗号分隔；未配置时拒绝带 `Origin` 的请求 |
+| `CUC_MCP_HEARTBEAT_MS` | HTTP | SSE 心跳间隔，默认 `15000` |
+| `CUC_MCP_SESSION_TTL_MS` | HTTP | Streamable HTTP 会话空闲时间，默认 30 分钟 |
+
+## 工具
+
+| 工具 | action | 可用参数 |
+| --- | --- | --- |
+| `cuc_status` | - | - |
+| `cuc_timetable` | `current` / `today` / `week` / `terms` / `periods` / `adjust` / `unscheduled` | `date`、`week`、`term`、`all` |
+| `cuc_card` | `balance` / `bills` / `tx` / `dict` | `months`、`source`、`from`、`to`、`type`、`page`、`size`、`all`、`names` |
+| `cuc_activity` | `list` / `home` / `show` / `categories` / `my` / `favorites` / `tickets` / `calendar` | `search`、`category`、`time`、`semester`、`page`、`size`、`all`、`id`、`status`、`month`、`start`、`end` |
+| `cuc_message` | `list` / `show` / `apps` | `app`、`filter`、`search`、`page`、`size`、`all`、`id`、`msgId` |
+| `cuc_visitor` | `my` / `pending` / `show` / `info` | `status`、`keyword`、`from`、`to`、`page`、`size`、`all`、`id` |
+| `cuc_request` | - | `path`、`query`（高级用法，直接调用只读接口） |
+
+参数说明：
+
+- `cuc_activity` 的 `show`、`cuc_message` 的 `show`、`cuc_visitor` 的 `show` 必须传 `id`。
+- `cuc_activity` 的 `calendar` 传 `month`（`YYYY-MM`），或同时传 `start` 与 `end`。
+- `cuc_activity` 的 `status`：`registered`（默认）/ `waitlist` / `completed` / `all`。
+- `cuc_visitor` 的 `status`：`pending` / `approved` / `rejected` / `cancelled` / `entered` / `left` / `expired` / `all`。
+- `cuc_card` 的 `source`：`auto`（默认）/ `bills` / `tx`。
+- `cuc_card` 的 `type`：`all` / `consumption` / `recharge` / `subsidy` / `transfer`。
+- `cuc_message` 的 `filter`：`all` / `unread` / `collected`。
+- `all` 为布尔值，开启后自动翻页获取全部结果。
+
+## 调用示例
+
+客户端里通常直接选择工具并填参数，例如：
+
+```json
+{ "action": "week", "week": 7 }
+```
+
+```json
+{ "action": "tx", "from": "2026-10-17", "to": "2026-10-24", "type": "consumption" }
+```
+
+```json
+{ "action": "show", "id": "53" }
+```
+
+`cuc_request` 适合工具尚未覆盖的新接口：
+
+```json
+{ "path": "/tt/today", "query": { "date": "2026-10-24" } }
+```
+
+## 手动调试
+
+stdio 使用按行分隔的 JSON-RPC 2.0，可以直接通过管道验证：
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cuc_timetable","arguments":{"action":"today"}}}' \
+  | CUC_SERVER_URL=http://127.0.0.1:8787 CUC_SERVER_KEY=<KEY> node mcp/bin/cuc-mcp.js
+```
+
+Streamable HTTP 先初始化并保存 `Mcp-Session-Id`：
+
+```bash
+curl -i -X POST http://127.0.0.1:8788/mcp \
+  -H "X-API-Key: <CUC_MCP_KEY>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
+```
+
+之后带上会话 ID 调用工具，观察 SSE 流：
+
+```bash
+curl -N -X POST http://127.0.0.1:8788/mcp \
+  -H "X-API-Key: <CUC_MCP_KEY>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  -H "Mcp-Session-Id: <SESSION_ID>" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cuc_activity","arguments":{"action":"home"},"_meta":{"progressToken":"p1"}}}'
+```
+
+- 协议错误（未知方法、未知工具、参数不合法）返回 JSON-RPC `error`。
+- 服务调用失败（401、502、超时等）返回工具结果 `isError: true`，文本中带有 HTTP 状态与原因。
+- 请求被取消时返回 JSON-RPC 错误码 `-32800`。
+- 标准输出只写协议消息；启动日志和异常都写到 stderr。
+
+## 测试
+
+```bash
+npm test              # 仓库根目录：CLI + HTTP 服务 + MCP
+cd mcp && npm test    # 只跑 MCP（含 stdio 协议与 HTTP/SSE 传输）
+```
