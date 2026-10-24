@@ -164,7 +164,10 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 
 ```bash
 npm test
+npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测试
 ```
+
+pre-commit 钩子位于 `.githooks/pre-commit`，暂存了 `.js` 或 `package.json` 变更时运行 `npm test`，测试不通过则中止提交。
 
 测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡归一化和 CLI 参数解析。
 
