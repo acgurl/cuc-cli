@@ -53,6 +53,7 @@ function loadSession() {
     source: data.source || 'unknown',
     username: data.username || null,
     updatedAt: data.updatedAt || null,
+    tokens: data.tokens || null,
     jar: jar
   };
 }
@@ -64,6 +65,7 @@ function saveSession(jar, options) {
     source: opts.source || 'password',
     username: opts.username || null,
     updatedAt: new Date().toISOString(),
+    tokens: opts.tokens || null,
     cookies: jar.toJSON()
   };
   writeJson(sessionPath(), data);

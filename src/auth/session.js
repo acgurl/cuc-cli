@@ -5,6 +5,7 @@ const { authRequired } = require('../errors');
 const { isSsoUrl } = require('../util');
 const { loadSession, saveSession } = require('../store');
 const { BKJW_APP, PCARD_LOGIN } = require('./cas');
+const { ActivityClient } = require('../activity');
 
 function requireSession() {
   const session = loadSession();
@@ -21,8 +22,11 @@ async function inspectSession(session) {
   const result = {
     timetable: false,
     card: false,
+    activity: false,
+    activityUser: null,
     errors: {},
-    jar: session.jar
+    jar: session.jar,
+    tokens: session.tokens || null
   };
 
   try {
@@ -39,12 +43,31 @@ async function inspectSession(session) {
     result.errors.card = error.message;
   }
 
+  let activityTokens = session.tokens && session.tokens.activity ? session.tokens.activity : null;
+  try {
+    const client = new ActivityClient({
+      jar: session.jar,
+      tokens: activityTokens,
+      onTokens: function (tokens) { activityTokens = tokens; }
+    });
+    result.activityUser = await client.ping();
+    result.activity = true;
+  } catch (error) {
+    result.errors.activity = error.message;
+  }
+  if (activityTokens) {
+    result.tokens = Object.assign({}, session.tokens || {}, { activity: activityTokens });
+  }
+
   return result;
 }
 
-function persistRefreshed(session, jar) {
-  if (jarSignature(session.jar) === jarSignature(jar)) return false;
-  saveSession(jar, { source: session.source, username: session.username });
+function persistRefreshed(session, jar, tokens) {
+  const nextTokens = tokens === undefined ? session.tokens : tokens;
+  const sameJar = jarSignature(session.jar) === jarSignature(jar);
+  const sameTokens = JSON.stringify(session.tokens || null) === JSON.stringify(nextTokens || null);
+  if (sameJar && sameTokens) return false;
+  saveSession(jar, { source: session.source, username: session.username, tokens: nextTokens });
   return true;
 }
 

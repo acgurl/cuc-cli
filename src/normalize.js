@@ -6,8 +6,11 @@ const {
   toNumber,
   fenToYuan,
   fenSumToYuan,
-  formatLocalTime
+  formatLocalTime,
+  decodeHtmlEntities
 } = require('./util');
+
+const ACTIVITY_APP = 'https://apps.cuc.edu.cn';
 
 const STATUS_LABELS = {
   '1': '正常',
@@ -262,8 +265,206 @@ function normalizeTransactionPage(resultData, page, pageSize) {
   };
 }
 
+function numberOrNull(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return isFinite(n) ? n : null;
+}
+
+function absoluteCampusUrl(value) {
+  if (!value) return null;
+  if (/^https?:\/\//i.test(value)) return value;
+  return ACTIVITY_APP + (value.charAt(0) === '/' ? value : '/' + value);
+}
+
+function formatActivityTime(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(String(value));
+  if (!match) return String(value);
+  if (!match[2] || match[2] === '00:00') return match[1];
+  return match[1] + ' ' + match[2];
+}
+
+function htmlToText(html) {
+  if (!html) return null;
+  const text = decodeHtmlEntities(
+    String(html)
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:p|div|li|h[1-6]|tr|section|blockquote)>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+  )
+    .replace(/[ \t\u00a0]+/g, ' ')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+  return text || null;
+}
+
+function normalizeActivity(row) {
+  const r = row || {};
+  return {
+    id: r.id === undefined ? null : r.id,
+    title: r.title || null,
+    url: r.id === undefined || r.id === null ? null : ACTIVITY_APP + '/activity/' + r.id,
+    categoryId: r.category === undefined ? null : r.category,
+    categoryName: r.category_name || null,
+    cover: absoluteCampusUrl(r.cover),
+    banner: absoluteCampusUrl(r.banner_image),
+    summary: r.summary || null,
+    location: r.location || null,
+    startTime: formatActivityTime(r.start_time),
+    endTime: formatActivityTime(r.end_time),
+    registrationStart: formatActivityTime(r.registration_start),
+    registrationEnd: formatActivityTime(r.registration_end),
+    maxParticipants: numberOrNull(r.max_participants),
+    currentParticipants: numberOrNull(r.current_participants),
+    availableSlots: numberOrNull(r.available_slots),
+    status: {
+      code: r.status === undefined ? null : r.status,
+      label: r.status_label || null
+    },
+    effectiveStatus: {
+      code: r.effective_status === undefined ? null : r.effective_status,
+      label: r.effective_status_label || r.status_label || null
+    },
+    hasCredit: !!r.has_credit,
+    organizer: r.organizer_dept_name || null,
+    tags: Array.isArray(r.tags) ? r.tags : [],
+    registrationType: r.registration_type === undefined ? null : r.registration_type,
+    attachmentRequired: !!r.attachment_required,
+    isFeatured: !!r.is_featured,
+    isFavorited: !!r.is_favorited,
+    myRegistrationStatus: r.user_registration_status === undefined ? null : r.user_registration_status
+  };
+}
+
+function normalizeActivitySession(row) {
+  const r = row || {};
+  return {
+    id: r.id === undefined ? null : r.id,
+    name: r.name || null,
+    startTime: formatActivityTime(r.start_time),
+    endTime: formatActivityTime(r.end_time)
+  };
+}
+
+function normalizeActivityDetail(row) {
+  const r = row || {};
+  return Object.assign(normalizeActivity(r), {
+    description: htmlToText(r.description),
+    content: htmlToText(r.content),
+    contactPerson: r.contact_person || null,
+    targetAudience: r.target_audience || null,
+    cancelDeadlineHours: numberOrNull(r.cancel_deadline_hrs),
+    requireCheckin: !!r.require_checkin,
+    requireCheckout: !!r.require_checkout,
+    allowAlumni: !!r.allow_alumni,
+    createTime: formatActivityTime(r.create_datetime),
+    updateTime: formatActivityTime(r.update_datetime),
+    sessions: Array.isArray(r.sessions) ? r.sessions.map(normalizeActivitySession) : []
+  });
+}
+
+function normalizeActivityCategory(row) {
+  const r = row || {};
+  return {
+    id: r.id === undefined ? null : r.id,
+    name: r.name || null,
+    code: r.code || null,
+    icon: r.icon || null,
+    sort: numberOrNull(r.sort),
+    active: r.is_active !== false
+  };
+}
+
+function normalizeActivityStats(row) {
+  const r = row || {};
+  return {
+    totalActivities: numberOrNull(r.total_activities),
+    myRegistrations: numberOrNull(r.my_registrations),
+    myWaitlist: numberOrNull(r.my_waitlist),
+    myFavorites: numberOrNull(r.my_favorites),
+    myCredits: numberOrNull(r.my_credits)
+  };
+}
+
+function normalizeActivityRegistration(row) {
+  const r = row || {};
+  return {
+    id: r.id === undefined ? null : r.id,
+    activityId: r.activity === undefined ? null : r.activity,
+    title: r.activity_title || null,
+    cover: absoluteCampusUrl(r.activity_cover),
+    startTime: formatActivityTime(r.activity_start_time),
+    endTime: formatActivityTime(r.activity_end_time),
+    location: r.activity_location || null,
+    status: r.status === undefined ? null : r.status,
+    statusLabel: r.status_label || null,
+    waitlistPosition: r.waitlist_position === undefined ? null : r.waitlist_position,
+    registeredAt: formatActivityTime(r.create_datetime),
+    sessions: Array.isArray(r.sessions) ? r.sessions.map(normalizeActivitySession) : []
+  };
+}
+
+function normalizeActivityFavorite(row) {
+  const r = row || {};
+  return {
+    id: r.activity === undefined ? r.id : r.activity,
+    title: r.activity_title || r.title || null,
+    cover: absoluteCampusUrl(r.activity_cover || r.cover),
+    startTime: formatActivityTime(r.activity_start_time || r.start_time),
+    endTime: formatActivityTime(r.activity_end_time || r.end_time),
+    location: r.activity_location || r.location || null,
+    categoryName: r.category_name || null,
+    favoritedAt: formatActivityTime(r.create_datetime)
+  };
+}
+
+function normalizeActivityTicket(row) {
+  const r = row || {};
+  return {
+    id: r.id === undefined ? null : r.id,
+    ticketNo: r.ticket_no || null,
+    title: r.activity_title || r.title || null,
+    cover: absoluteCampusUrl(r.activity_cover || r.cover),
+    startTime: formatActivityTime(r.activity_start_time || r.start_time),
+    endTime: formatActivityTime(r.activity_end_time || r.end_time),
+    location: r.activity_location || r.location || null,
+    sessionName: r.session_name || null,
+    checkinStatus: r.checkin_status_label || null
+  };
+}
+
+function normalizeActivityCalendarEvent(row) {
+  const r = row || {};
+  const id = r.activity_id === undefined ? r.id : r.activity_id;
+  return {
+    id: id === undefined ? null : (isFinite(Number(id)) ? Number(id) : id),
+    title: r.title || null,
+    location: r.location || null,
+    startTime: formatActivityTime(r.start_time),
+    endTime: formatActivityTime(r.end_time),
+    categoryName: r.category || null,
+    cover: absoluteCampusUrl(r.cover),
+    registrationStatus: r.registration_status === undefined ? null : r.registration_status
+  };
+}
+
 module.exports = {
   STATUS_LABELS,
+  numberOrNull,
+  absoluteCampusUrl,
+  formatActivityTime,
+  htmlToText,
+  normalizeActivity,
+  normalizeActivitySession,
+  normalizeActivityDetail,
+  normalizeActivityCategory,
+  normalizeActivityStats,
+  normalizeActivityRegistration,
+  normalizeActivityFavorite,
+  normalizeActivityTicket,
+  normalizeActivityCalendarEvent,
   normalizeTermRow,
   normalizePeriodRow,
   normalizeSectionRow,

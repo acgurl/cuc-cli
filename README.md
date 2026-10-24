@@ -1,6 +1,6 @@
 # cuc-cli
 
-中国传媒大学 i.cuc 融合门户的命令行客户端，覆盖课表与校园卡查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
+中国传媒大学 i.cuc 融合门户的命令行客户端，覆盖课表、校园卡与活动平台查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
 
 - 零第三方依赖，要求 Node.js 22.4+
 - 两种登录：终端密码登录、独立浏览器网页登录（支持扫码 / 短信 / 滑块验证）
@@ -35,6 +35,8 @@ cuc tt today
 cuc tt week --week 7
 cuc card balance
 cuc card tx --from 2026-10-17 --to 2026-10-24 --size 10
+cuc activity list --time ongoing
+cuc activity show 53
 ```
 
 ## 命令
@@ -49,7 +51,7 @@ cuc card tx --from 2026-10-17 --to 2026-10-24 --size 10
 | `cuc login --user 学号` | 指定用户名 |
 | `echo '密码' \| cuc login --password-stdin` | 非交互登录 |
 | `cuc logout` | 清除本地保存的会话 |
-| `cuc status [--json]` | 检查课表 / 校园卡站点会话是否有效 |
+| `cuc status [--json]` | 检查课表 / 校园卡 / 活动平台会话是否有效 |
 
 密码登录会：
 
@@ -115,6 +117,46 @@ cuc card tx --from 2026-10-17 --to 2026-10-24 --size 10
 
 金额统一转换为元；流水中的卡号、账号、`idserial` 等敏感字段不会输出。
 
+### 活动平台
+
+对接 `apps.cuc.edu.cn/activity`（第二课堂 / 校园活动门户），只读查询活动、报名与票券。
+
+| 命令 | 说明 |
+| --- | --- |
+| `cuc activity list [选项]` | 活动列表，默认每页 12 条 |
+| `cuc activity home` | 推荐、进行中、即将开始的活动与统计 |
+| `cuc activity show ID` | 活动详情、场次与正文 |
+| `cuc activity categories` | 活动分类 |
+| `cuc activity my [--status ...]` | 我的报名，默认已报名 |
+| `cuc activity favorites` | 想看列表 |
+| `cuc activity tickets` | 我的票券 |
+| `cuc activity calendar [选项]` | 活动日历 |
+
+`cuc act` 是 `cuc activity` 的别名。
+
+列表选项：
+
+| 选项 | 说明 |
+| --- | --- |
+| `--search TEXT` | 关键词搜索 |
+| `--category NAME\|ID` | 分类，可传名称、代码或 ID |
+| `--time upcoming\|ongoing\|past` | 即将开始 / 进行中 / 已结束 |
+| `--semester current` | 仅当前学期 |
+| `--page N` | 页码，默认 1 |
+| `--size N` | 每页条数，1-50，默认 12 |
+| `--all` | 自动翻页获取全部 |
+
+`my` 的 `--status` 支持 `registered`（已报名，默认）、`waitlist`（候补）、`completed`（已参加）、`all`；可用 `--page` / `--size` 分页。
+
+日历默认查询当月，也可以指定月份或区间：
+
+```bash
+cuc activity calendar --month 2026-11
+cuc activity calendar --start 2026-10-01 --end 2026-10-31
+```
+
+活动平台使用 CAS 票据换取 JWT。登录时会自动换取并保存；如果只保存了旧的 CAS 会话，首次运行 `cuc activity` 也会自动补齐。访问令牌过期时优先用刷新令牌续期，刷新令牌也过期时再用 CAS 重新换取。
+
 ## JSON 输出
 
 所有查询命令都支持 `--json`，输出归一化后的结构，适合脚本处理：
@@ -122,6 +164,7 @@ cuc card tx --from 2026-10-17 --to 2026-10-24 --size 10
 ```bash
 cuc tt today --json
 cuc card balance --json
+cuc activity list --json
 cuc status --json
 ```
 
@@ -129,10 +172,11 @@ cuc status --json
 
 ## 数据与安全
 
-- 会话保存在 `~/.cuc-cli/session.json`，包含 `sso` / `bkjw` / `pcard` 的会话 Cookie，权限为 `0600`
+- 会话保存在 `~/.cuc-cli/session.json`，包含 `sso` / `bkjw` / `pcard` 的会话 Cookie 与活动平台的 JWT，权限为 `0600`
 - 密码只在内存中使用，不写入配置或日志；`CUC_PASSWORD` 仅用于非交互场景
 - 配置保存在 `~/.cuc-cli/config.json`，只记录用户名等非敏感信息
 - `openid`、`idserial`、卡号、账号等字段只在内存中使用，不落盘、不输出
+- 活动平台令牌只用于只读查询；CLI 不包含报名、取消报名、收藏等写操作
 - 所有接口均为只读查询
 
 可通过 `CUC_CLI_HOME` 改变数据目录，例如把会话放到临时目录：
@@ -159,6 +203,8 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 - 流水交易类型优先从流水页下拉框解析，解析不到时使用内置回退值
 - 校园卡账户接口偶发上游 500（`Illegal operation`），CLI 会自动重试并在必要时重建校园卡会话；持续失败时重新登录
 - 网页登录使用独立浏览器 profile，不会读取你日常浏览器的 Cookie；`cuc logout` 也不会清除该 profile
+- 活动平台接口为 `django-vue3-admin` 的 `/api/activity/portal/...`；上游改版或调整权限后可能需要更新解析规则
+- 活动详情中的组织方联系电话不会输出
 
 ## 开发
 
@@ -169,7 +215,7 @@ npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测
 
 pre-commit 钩子位于 `.githooks/pre-commit`，暂存了 `.js` 或 `package.json` 变更时运行 `npm test`，测试不通过则中止提交。
 
-测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡归一化和 CLI 参数解析。
+测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/活动归一化、活动令牌与日历范围，以及 CLI 参数解析。
 
 目录：
 
@@ -181,6 +227,7 @@ src/auth/browser.js     独立 Edge + CDP 网页登录
 src/auth/session.js     会话检查
 src/timetable.js        课表客户端
 src/card.js             校园卡客户端
+src/activity.js         活动平台客户端（CAS 票据换 JWT）
 src/crypto.js           CAS / 校园卡加密
 src/normalize.js        归一化
 src/http.js             带 Cookie 的 HTTP 客户端
