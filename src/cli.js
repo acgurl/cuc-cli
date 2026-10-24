@@ -10,6 +10,7 @@ const { requireSession, inspectSession, persistRefreshed } = require('./auth/ses
 const { TimetableClient } = require('./timetable');
 const { CardClient } = require('./card');
 const { ActivityClient, acquireTokens: acquireActivityTokens, resolveCalendarRange } = require('./activity');
+const { MessageClient } = require('./message');
 const { weekdayName, formatWeekList, isDateString, lastMonths } = require('./util');
 
 const BOOLEAN_FLAGS = new Set(['json', 'web', 'keep', 'no-color', 'help', 'version', 'password-stdin', 'all']);
@@ -92,6 +93,12 @@ function helpText() {
     '  cuc activity tickets           我的票券',
     '  cuc activity calendar [--month YYYY-MM] [--start DATE --end DATE]',
     '',
+    '消息中心',
+    '  cuc msg list [--app NAME|ID] [--filter all|unread|collected] [--search TEXT]',
+    '               [--page N] [--size N] [--all]',
+    '  cuc msg show ID [--msg-id MSGID] [--app NAME|ID]',
+    '  cuc msg apps [--search TEXT]',
+    '',
     '通用选项',
     '  --json                         输出原始 JSON',
     '  --no-color                     关闭颜色',
@@ -149,6 +156,19 @@ function activityHelpText() {
   ].join('\n') + '\n';
 }
 
+function messageHelpText() {
+  return [
+    '消息中心命令：',
+    '  cuc msg list [--app NAME|ID] [--filter all|unread|collected] [--search TEXT]',
+    '               [--page N] [--size N] [--all]',
+    '  cuc msg show ID [--msg-id MSGID] [--app NAME|ID]',
+    '  cuc msg apps [--search TEXT]',
+    '    --app 可传应用名称或 ID，默认全部；--all 获取全部页',
+    '    --filter unread 只看未读，collected 只看收藏',
+    '  cuc message / cuc inbox 是 cuc msg 的别名'
+  ].join('\n') + '\n';
+}
+
 function readStdin() {
   if (process.stdin.isTTY) {
     return Promise.reject(new CUCError(CODES.INVALID_PARAM, '--password-stdin 需要从管道读取密码，例如 echo "密码" | cuc login --password-stdin'));
@@ -183,6 +203,16 @@ async function activityTokensFor(jar) {
   }
 }
 
+async function establishMessageSession(jar) {
+  try {
+    await new MessageClient({ jar: jar }).ensureLogin();
+    return true;
+  } catch (error) {
+    Out.printWarning('消息中心会话未建立：' + error.message);
+    return false;
+  }
+}
+
 async function handleLogin(flags) {
   const config = loadConfig();
   if (flags.web) {
@@ -191,6 +221,7 @@ async function handleLogin(flags) {
       onStatus: Out.printStatus
     });
     const tokens = await activityTokensFor(result.jar);
+    await establishMessageSession(result.jar);
     saveSession(result.jar, {
       source: 'web',
       username: config.username || null,
@@ -224,6 +255,7 @@ async function handleLogin(flags) {
   });
 
   const tokens = await activityTokensFor(result.jar);
+  await establishMessageSession(result.jar);
   saveConfig({ username: username });
   saveSession(result.jar, {
     source: 'password',
@@ -276,6 +308,8 @@ async function handleStatus(flags) {
       card: result.card,
       activity: result.activity,
       activityUser: result.activityUser,
+      message: result.message,
+      messageUser: result.messageUser,
       profile: profile,
       errors: result.errors
     });
@@ -288,7 +322,8 @@ async function handleStatus(flags) {
     ['保存时间', session.updatedAt || '未知'],
     ['课表站点', result.timetable ? Out.green('可用') : Out.red('不可用')],
     ['校园卡站点', result.card ? Out.green('可用') : Out.red('不可用')],
-    ['活动平台', result.activity ? Out.green('可用') : Out.red('不可用')]
+    ['活动平台', result.activity ? Out.green('可用') : Out.red('不可用')],
+    ['消息中心', result.message ? Out.green('可用') : Out.red('不可用')]
   ]);
   if (profile) {
     const who = [profile.name, profile.studentId, profile.college].filter(Boolean).join(' · ');
@@ -299,6 +334,7 @@ async function handleStatus(flags) {
   if (result.errors.timetable) Out.printWarning(result.errors.timetable);
   if (result.errors.card) Out.printWarning(result.errors.card);
   if (result.errors.activity) Out.printWarning(result.errors.activity);
+  if (result.errors.message) Out.printWarning(result.errors.message);
 }
 
 function periodMap(periods) {
@@ -884,6 +920,165 @@ async function handleActivity(positionals, flags) {
   throw new CUCError(CODES.INVALID_PARAM, '未知活动命令：' + sub);
 }
 
+function formatBytes(value) {
+  const n = Number(value);
+  if (!isFinite(n)) return '-';
+  if (n < 1024) return n + ' B';
+  const units = ['KB', 'MB', 'GB'];
+  let size = n / 1024;
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index++;
+  }
+  return (size >= 10 ? size.toFixed(0) : size.toFixed(1)) + ' ' + units[index];
+}
+
+function printMessageTable(items) {
+  Out.printTable(
+    ['ID', '时间', '应用', '状态', '标题'],
+    items.map(function (item) {
+      const state = (item.read ? '已读' : '未读') + (item.collected ? ' · 收藏' : '');
+      return [item.id || '-', item.sendTime || '-', item.appName || '-', state, item.title || '-'];
+    }),
+    { aligns: ['right', 'left', 'left', 'left', 'left'] }
+  );
+}
+
+async function handleMessage(positionals, flags) {
+  const sub = positionals[1];
+  if (!sub) {
+    process.stdout.write(messageHelpText());
+    return;
+  }
+  const session = requireSession();
+  const client = new MessageClient({
+    jar: session.jar,
+    onLogin: function () {
+      saveSession(session.jar, {
+        source: session.source,
+        username: session.username,
+        tokens: session.tokens
+      });
+    }
+  });
+
+  if (sub === 'apps') {
+    const items = await client.apps({ search: flags.search });
+    if (flags.json) return Out.printJson({ items: items });
+
+    Out.printTitle('消息应用');
+    Out.printTable(
+      ['ID', '应用', '总数', '未读', '最近时间'],
+      items.map(function (item) {
+        return [
+          item.appId === null ? '-' : item.appId,
+          item.name || '-',
+          item.total === null ? '-' : item.total,
+          item.unread === null ? '-' : item.unread,
+          item.latestTime || '-'
+        ];
+      }),
+      { aligns: ['right', 'left', 'right', 'right', 'left'] }
+    );
+    const unread = items.reduce(function (sum, item) { return sum + (item.unread || 0); }, 0);
+    Out.printKeyValues([
+      ['应用数', String(items.length)],
+      ['未读合计', String(unread)]
+    ]);
+    return;
+  }
+
+  if (sub === 'list') {
+    const filter = flags.filter || 'all';
+    if (['all', 'unread', 'collected'].indexOf(filter) === -1) {
+      throw new CUCError(CODES.INVALID_PARAM, '--filter 应为 all、unread 或 collected');
+    }
+    const page = parseIntegerFlag(flags, 'page', 1, 10000) || 1;
+    const size = parseIntegerFlag(flags, 'size', 1, 50) || 20;
+    const app = filter === 'collected'
+      ? { appId: null, name: '收藏' }
+      : await client.resolveApp(flags.app);
+    const data = await client.messages({
+      appId: app.appId || undefined,
+      filter: filter,
+      search: flags.search,
+      page: page,
+      size: size,
+      all: !!flags.all
+    });
+    if (flags.json) {
+      return Out.printJson(Object.assign({ app: app.name }, data));
+    }
+
+    const filterLabels = { all: '全部', unread: '未读', collected: '收藏' };
+    Out.printTitle(filter === 'collected'
+      ? '消息中心 · 收藏'
+      : '消息中心 · ' + app.name + ' · ' + filterLabels[filter]);
+    printMessageTable(data.items);
+    const summary = [['总数', String(data.total)]];
+    if (data.unreadCount && filter === 'all') summary.push(['未读', String(data.unreadCount)]);
+    if (data.fetchedPages) summary.push(['页数', String(data.fetchedPages)]);
+    else summary.push(['页码', data.page + ' / ' + (data.totalPages || 0)]);
+    Out.printKeyValues(summary);
+    return;
+  }
+
+  if (sub === 'show' || sub === 'detail') {
+    const id = positionals[2] || flags.id;
+    if (!id) {
+      throw new CUCError(CODES.INVALID_PARAM, '请提供消息 ID，例如 cuc msg show 1280635492644012');
+    }
+    let inboxId = String(id);
+    let msgId = flags['msg-id'];
+    let appId;
+
+    if (!msgId) {
+      const app = await client.resolveApp(flags.app);
+      Out.printStatus('正在定位消息…');
+      const found = await client.find(inboxId, { appId: app.appId });
+      if (!found) throw new CUCError(CODES.INVALID_PARAM, '未找到消息：' + id);
+      inboxId = found.id;
+      msgId = found.msgId;
+      appId = found.appId;
+    } else if (flags.app !== undefined) {
+      appId = (await client.resolveApp(flags.app)).appId;
+    }
+
+    const data = await client.detail({ id: inboxId, msgId: msgId, appId: appId });
+    if (flags.json) return Out.printJson(data);
+
+    Out.printTitle(data.title || ('消息 ' + id));
+    const pairs = [
+      ['来源', data.appName || '-'],
+      ['接收时间', data.sendTime || '-'],
+      ['接收方式', data.sendTypes.length ? data.sendTypes.map(function (type) { return type.label; }).join('、') : '-'],
+      ['附件', data.attachments.length ? data.attachments.length + ' 个' : '-']
+    ];
+    if (data.pcUrl || data.mobileUrl) pairs.push(['链接', data.pcUrl || data.mobileUrl]);
+    pairs.push(['消息ID', data.msgId || msgId]);
+    pairs.push(['收件箱ID', inboxId]);
+    Out.printKeyValues(pairs);
+
+    if (data.content) {
+      Out.printSection('正文');
+      process.stdout.write(data.content + '\n');
+    }
+    if (data.attachments.length) {
+      Out.printSection('附件');
+      Out.printTable(
+        ['文件名', '类型', '大小'],
+        data.attachments.map(function (item) {
+          return [item.name || '-', item.type || '-', formatBytes(item.size)];
+        })
+      );
+    }
+    return;
+  }
+
+  throw new CUCError(CODES.INVALID_PARAM, '未知消息命令：' + sub);
+}
+
 async function dispatch(parsed) {
   const flags = parsed.flags;
   const positionals = parsed.positionals;
@@ -904,6 +1099,7 @@ async function dispatch(parsed) {
   if (command === 'tt' || command === 'timetable') return handleTimetable(positionals, flags);
   if (command === 'card') return handleCard(positionals, flags);
   if (command === 'activity' || command === 'act') return handleActivity(positionals, flags);
+  if (command === 'msg' || command === 'message' || command === 'inbox') return handleMessage(positionals, flags);
 
   throw new CUCError(CODES.INVALID_PARAM, '未知命令：' + command + '。运行 cuc --help 查看用法');
 }
@@ -942,6 +1138,7 @@ module.exports = {
   handleTimetable,
   handleCard,
   handleActivity,
+  handleMessage,
   formatMove,
   slotTime,
   slotPeriods,

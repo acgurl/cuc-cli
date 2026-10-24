@@ -1,6 +1,6 @@
 # cuc-cli
 
-中国传媒大学 i.cuc 融合门户的命令行客户端，覆盖课表、校园卡与活动平台查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
+中国传媒大学 i.cuc 融合门户的命令行客户端，覆盖课表、校园卡、活动平台与消息中心查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
 
 - 零第三方依赖，要求 Node.js 22.4+
 - 两种登录：终端密码登录、独立浏览器网页登录（支持扫码 / 短信 / 滑块验证）
@@ -37,6 +37,8 @@ cuc card balance
 cuc card tx --from 2026-10-17 --to 2026-10-24 --size 10
 cuc activity list --time ongoing
 cuc activity show 53
+cuc msg list --filter unread
+cuc msg show 1280635492644012
 ```
 
 ## 命令
@@ -51,7 +53,7 @@ cuc activity show 53
 | `cuc login --user 学号` | 指定用户名 |
 | `echo '密码' \| cuc login --password-stdin` | 非交互登录 |
 | `cuc logout` | 清除本地保存的会话 |
-| `cuc status [--json]` | 检查课表 / 校园卡 / 活动平台会话是否有效 |
+| `cuc status [--json]` | 检查课表 / 校园卡 / 活动平台 / 消息中心会话是否有效 |
 
 密码登录会：
 
@@ -59,7 +61,8 @@ cuc activity show 53
 2. 按页面脚本的规则用 AES-128-CBC 加密密码；
 3. 提交登录表单，跟随 CAS → `bkjw` 的票据跳转；
 4. 再访问 `pcard` 的 CAS 入口，建立校园卡会话；
-5. 把三个站点的 Cookie 保存到本地。
+5. 通过消息中心入口建立 `i.cuc.edu.cn` 会话，并换取活动平台 JWT；
+6. 把各站点的 Cookie 与令牌保存到本地。
 
 如果 CAS 要求滑块验证码或二次认证，终端无法完成，会提示改用 `cuc login --web`。
 
@@ -67,7 +70,7 @@ cuc activity show 53
 
 1. 用独立 profile 启动 Edge（找不到时可设 `CUC_BROWSER` 指定 Chrome/Edge）；
 2. 等待你在窗口里完成登录；
-3. 检测到 CAS 登录 Cookie 后，自动打开课表与校园卡页面建立会话；
+3. 检测到 CAS 登录 Cookie 后，自动打开课表、校园卡与消息中心页面建立会话；
 4. 抓取 Cookie 并关闭窗口（除非 `--keep`）。
 
 专用 profile 位于 `~/.cuc-cli/browser-profile`，下次网页登录会复用它。
@@ -157,6 +160,37 @@ cuc activity calendar --start 2026-10-01 --end 2026-10-31
 
 活动平台使用 CAS 票据换取 JWT。登录时会自动换取并保存；如果只保存了旧的 CAS 会话，首次运行 `cuc activity` 也会自动补齐。访问令牌过期时优先用刷新令牌续期，刷新令牌也过期时再用 CAS 重新换取。
 
+### 消息中心
+
+对接 `i.cuc.edu.cn/message_pocket_web`（收件箱 / 消息口袋），只读查询消息、应用与详情。
+
+| 命令 | 说明 |
+| --- | --- |
+| `cuc msg list [选项]` | 消息列表，默认全部应用、每页 20 条 |
+| `cuc msg show ID` | 消息详情与正文；可传收件箱 ID 或消息 ID |
+| `cuc msg apps [--search TEXT]` | 消息应用及未读数 |
+
+`cuc message`、`cuc inbox` 是 `cuc msg` 的别名。
+
+列表选项：
+
+| 选项 | 说明 |
+| --- | --- |
+| `--app NAME\|ID` | 应用名称或 ID，默认全部；也可传 `-1`（全部）或 `-3`（必读） |
+| `--filter all\|unread\|collected` | 全部 / 未读 / 收藏 |
+| `--search TEXT` | 关键词搜索 |
+| `--page N` / `--size N` | 页码与每页条数（1-50），默认 1 / 20 |
+| `--all` | 自动翻页获取全部 |
+
+`cuc msg show` 只需要列表里的 ID；CLI 会自动定位对应的消息 ID。也可以显式指定：
+
+```bash
+cuc msg show 1280635492644012
+cuc msg show 1280635492644012 --msg-id 1280635492639744
+```
+
+消息中心使用 Cookie 会话，不额外保存令牌。会话失效时会用本地 CAS 会话自动重新建立；CAS 也过期时需要重新登录。
+
 ## JSON 输出
 
 所有查询命令都支持 `--json`，输出归一化后的结构，适合脚本处理：
@@ -165,6 +199,7 @@ cuc activity calendar --start 2026-10-01 --end 2026-10-31
 cuc tt today --json
 cuc card balance --json
 cuc activity list --json
+cuc msg list --json
 cuc status --json
 ```
 
@@ -172,11 +207,12 @@ cuc status --json
 
 ## 数据与安全
 
-- 会话保存在 `~/.cuc-cli/session.json`，包含 `sso` / `bkjw` / `pcard` 的会话 Cookie 与活动平台的 JWT，权限为 `0600`
+- 会话保存在 `~/.cuc-cli/session.json`，包含 `sso` / `bkjw` / `pcard` / `i.cuc` 的会话 Cookie 与活动平台的 JWT，权限为 `0600`
 - 密码只在内存中使用，不写入配置或日志；`CUC_PASSWORD` 仅用于非交互场景
 - 配置保存在 `~/.cuc-cli/config.json`，只记录用户名等非敏感信息
 - `openid`、`idserial`、卡号、账号等字段只在内存中使用，不落盘、不输出
 - 活动平台令牌只用于只读查询；CLI 不包含报名、取消报名、收藏等写操作
+- 消息中心只读取列表与详情，不包含标记已读、收藏、删除等写操作
 - 所有接口均为只读查询
 
 可通过 `CUC_CLI_HOME` 改变数据目录，例如把会话放到临时目录：
@@ -205,6 +241,8 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 - 网页登录使用独立浏览器 profile，不会读取你日常浏览器的 Cookie；`cuc logout` 也不会清除该 profile
 - 活动平台接口为 `django-vue3-admin` 的 `/api/activity/portal/...`；上游改版或调整权限后可能需要更新解析规则
 - 活动详情中的组织方联系电话不会输出
+- 消息中心的鉴权入口为 `/message_pocket_web/inboxController`，上游调整入口或参数后需要更新
+- 消息搜索、分页与应用筛选依赖上游 `/user/msg` 参数；应用搜索目前在客户端按名称与最近消息过滤
 
 ## 开发
 
@@ -215,7 +253,7 @@ npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测
 
 pre-commit 钩子位于 `.githooks/pre-commit`，暂存了 `.js` 或 `package.json` 变更时运行 `npm test`，测试不通过则中止提交。
 
-测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/活动归一化、活动令牌与日历范围，以及 CLI 参数解析。
+测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/活动/消息归一化、活动令牌与日历范围、消息列表参数，以及 CLI 参数解析。
 
 目录：
 
@@ -228,6 +266,7 @@ src/auth/session.js     会话检查
 src/timetable.js        课表客户端
 src/card.js             校园卡客户端
 src/activity.js         活动平台客户端（CAS 票据换 JWT）
+src/message.js          消息中心客户端（CAS 建立 i.cuc 会话）
 src/crypto.js           CAS / 校园卡加密
 src/normalize.js        归一化
 src/http.js             带 Cookie 的 HTTP 客户端

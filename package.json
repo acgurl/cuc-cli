@@ -2,7 +2,7 @@
   "name": "cuc-cli",
   "version": "0.1.0",
   "private": true,
-  "description": "中国传媒大学 i.cuc 命令行客户端：统一认证登录、课表与校园卡查询",
+  "description": "中国传媒大学 i.cuc 命令行客户端：统一认证登录、课表、校园卡、活动与消息中心查询",
   "bin": {
     "cuc": "bin/cuc.js"
   },

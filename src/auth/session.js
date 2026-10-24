@@ -3,9 +3,11 @@
 const { HttpClient, isLoginHtml } = require('../http');
 const { authRequired } = require('../errors');
 const { isSsoUrl } = require('../util');
+const { CookieJar } = require('../cookies');
 const { loadSession, saveSession } = require('../store');
 const { BKJW_APP, PCARD_LOGIN } = require('./cas');
 const { ActivityClient } = require('../activity');
+const { MessageClient } = require('../message');
 
 function requireSession() {
   const session = loadSession();
@@ -13,19 +15,27 @@ function requireSession() {
   return session;
 }
 
+// 网关每次请求都会换 route / gwroute-* 值，忽略它们才能只比较真正的会话变化。
+const VOLATILE_COOKIE = /^(?:route|gwroute-.*)$/;
+
 function jarSignature(jar) {
-  return JSON.stringify(jar.toJSON());
+  return JSON.stringify(jar.toJSON().filter(function (cookie) {
+    return !VOLATILE_COOKIE.test(cookie.name);
+  }));
 }
 
 async function inspectSession(session) {
-  const http = new HttpClient({ jar: session.jar });
+  const jar = CookieJar.fromJSON(session.jar.toJSON());
+  const http = new HttpClient({ jar: jar });
   const result = {
     timetable: false,
     card: false,
     activity: false,
     activityUser: null,
+    message: false,
+    messageUser: null,
     errors: {},
-    jar: session.jar,
+    jar: jar,
     tokens: session.tokens || null
   };
 
@@ -46,7 +56,7 @@ async function inspectSession(session) {
   let activityTokens = session.tokens && session.tokens.activity ? session.tokens.activity : null;
   try {
     const client = new ActivityClient({
-      jar: session.jar,
+      jar: jar,
       tokens: activityTokens,
       onTokens: function (tokens) { activityTokens = tokens; }
     });
@@ -57,6 +67,14 @@ async function inspectSession(session) {
   }
   if (activityTokens) {
     result.tokens = Object.assign({}, session.tokens || {}, { activity: activityTokens });
+  }
+
+  try {
+    const client = new MessageClient({ jar: jar });
+    result.messageUser = await client.ping();
+    result.message = true;
+  } catch (error) {
+    result.errors.message = error.message;
   }
 
   return result;
