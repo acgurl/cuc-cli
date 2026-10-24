@@ -1,6 +1,6 @@
 # cuc-cli
 
-中国传媒大学 i.cuc 融合门户的命令行客户端，覆盖课表、校园卡、活动平台与消息中心查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
+中国传媒大学 i.cuc 融合门户的命令行客户端，覆盖课表、校园卡、活动平台、消息中心与访客门户查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
 
 - 零第三方依赖，要求 Node.js 22.4+
 - 两种登录：终端密码登录、独立浏览器网页登录（支持扫码 / 短信 / 滑块验证）
@@ -39,6 +39,9 @@ cuc activity list --time ongoing
 cuc activity show 53
 cuc msg list --filter unread
 cuc msg show 1280635492644012
+cuc visitor my --size 10
+cuc visitor pending
+cuc visitor info
 ```
 
 ## 命令
@@ -53,7 +56,7 @@ cuc msg show 1280635492644012
 | `cuc login --user 学号` | 指定用户名 |
 | `echo '密码' \| cuc login --password-stdin` | 非交互登录 |
 | `cuc logout` | 清除本地保存的会话 |
-| `cuc status [--json]` | 检查课表 / 校园卡 / 活动平台 / 消息中心会话是否有效 |
+| `cuc status [--json]` | 检查课表 / 校园卡 / 活动平台 / 消息中心 / 访客门户会话是否有效 |
 
 密码登录会：
 
@@ -61,7 +64,7 @@ cuc msg show 1280635492644012
 2. 按页面脚本的规则用 AES-128-CBC 加密密码；
 3. 提交登录表单，跟随 CAS → `bkjw` 的票据跳转；
 4. 再访问 `pcard` 的 CAS 入口，建立校园卡会话；
-5. 通过消息中心入口建立 `i.cuc.edu.cn` 会话，并换取活动平台 JWT；
+5. 通过消息中心入口建立 `i.cuc.edu.cn` 会话，并换取 `apps.cuc.edu.cn` 的 JWT（活动平台与访客门户共用）；
 6. 把各站点的 Cookie 与令牌保存到本地。
 
 如果 CAS 要求滑块验证码或二次认证，终端无法完成，会提示改用 `cuc login --web`。
@@ -191,6 +194,37 @@ cuc msg show 1280635492644012 --msg-id 1280635492639744
 
 消息中心使用 Cookie 会话，不额外保存令牌。会话失效时会用本地 CAS 会话自动重新建立；CAS 也过期时需要重新登录。
 
+### 访客门户
+
+对接 `apps.cuc.edu.cn/visitor-portal`（校内用户的被访人门户），只读查询预约到访本人的访客、待审核记录与邀请权限。
+
+| 命令 | 说明 |
+| --- | --- |
+| `cuc visitor my [选项]` | 预约到访本人的访客记录，默认每页 10 条 |
+| `cuc visitor pending` | 待本人审核的访客预约 |
+| `cuc visitor show ID` | 单条访客预约详情，按 ID 在本人记录中查找 |
+| `cuc visitor info` | 邀请权限、车辆登记、每日/每月名额与团体/管理权限 |
+
+`cuc visit` 是 `cuc visitor` 的别名。
+
+`my` 的选项：
+
+| 选项 | 说明 |
+| --- | --- |
+| `--status NAME\|ID` | `pending` / `approved` / `rejected` / `cancelled` / `entered` / `left` / `expired` / `all`，也可传 0-6 |
+| `--keyword TEXT` | 按访客姓名、证件号或手机号检索 |
+| `--from YYYY-MM-DD` / `--to YYYY-MM-DD` | 到访日期范围 |
+| `--page N` / `--size N` | 页码与每页条数（1-100），默认 1 / 10 |
+| `--all` | 自动翻页获取全部 |
+
+```bash
+cuc visitor my --status pending
+cuc visitor my --keyword 张 --from 2026-10-01 --to 2026-10-31
+cuc visitor show 2061549
+```
+
+访客门户与活动平台共用 `apps.cuc.edu.cn` 的 JWT，登录时一并换取；旧会话缺失令牌时首次运行会自动补齐。手机号与证件号只输出脱敏值，邀请、审核、入校核验等写操作请使用网页。面向校外访客的 `/visitor` 入口使用微信公众号 OAuth，终端无法完成授权，因此 CLI 不包含访客侧的预约与入校凭证功能。
+
 ## JSON 输出
 
 所有查询命令都支持 `--json`，输出归一化后的结构，适合脚本处理：
@@ -200,6 +234,7 @@ cuc tt today --json
 cuc card balance --json
 cuc activity list --json
 cuc msg list --json
+cuc visitor my --json
 cuc status --json
 ```
 
@@ -213,6 +248,7 @@ cuc status --json
 - `openid`、`idserial`、卡号、账号等字段只在内存中使用，不落盘、不输出
 - 活动平台令牌只用于只读查询；CLI 不包含报名、取消报名、收藏等写操作
 - 消息中心只读取列表与详情，不包含标记已读、收藏、删除等写操作
+- 访客门户只读取预约记录与审核列表；手机号、证件号仅输出脱敏值，邀请、审核、核验等写操作均在网页完成
 - 所有接口均为只读查询
 
 可通过 `CUC_CLI_HOME` 改变数据目录，例如把会话放到临时目录：
@@ -243,6 +279,9 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 - 活动详情中的组织方联系电话不会输出
 - 消息中心的鉴权入口为 `/message_pocket_web/inboxController`，上游调整入口或参数后需要更新
 - 消息搜索、分页与应用筛选依赖上游 `/user/msg` 参数；应用搜索目前在客户端按名称与最近消息过滤
+- 访客门户依赖 `apps.cuc.edu.cn` 的被访人权限；没有权限的账号会收到上游的权限错误
+- 访客单条详情接口要求管理权限，`cuc visitor show` 通过在本人记录中扫描定位，记录较多时会多请求几页
+- 邀请访客、审核、入校核验、团体预约与访客管理未接入；访客侧的微信 OAuth 预约与入校凭证也未接入
 
 ## 开发
 
@@ -253,7 +292,7 @@ npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测
 
 pre-commit 钩子位于 `.githooks/pre-commit`，暂存了 `.js` 或 `package.json` 变更时运行 `npm test`，测试不通过则中止提交。
 
-测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/活动/消息归一化、活动令牌与日历范围、消息列表参数，以及 CLI 参数解析。
+测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/活动/消息/访客归一化、活动令牌与日历范围、消息列表参数，以及 CLI 参数解析。
 
 目录：
 
@@ -267,6 +306,7 @@ src/timetable.js        课表客户端
 src/card.js             校园卡客户端
 src/activity.js         活动平台客户端（CAS 票据换 JWT）
 src/message.js          消息中心客户端（CAS 建立 i.cuc 会话）
+src/visitor.js          访客门户客户端（复用 apps JWT）
 src/crypto.js           CAS / 校园卡加密
 src/normalize.js        归一化
 src/http.js             带 Cookie 的 HTTP 客户端

@@ -8,6 +8,7 @@ const { loadSession, saveSession } = require('../store');
 const { BKJW_APP, PCARD_LOGIN } = require('./cas');
 const { ActivityClient } = require('../activity');
 const { MessageClient } = require('../message');
+const { VisitorClient } = require('../visitor');
 
 function requireSession() {
   const session = loadSession();
@@ -34,6 +35,8 @@ async function inspectSession(session) {
     activityUser: null,
     message: false,
     messageUser: null,
+    visitor: false,
+    visitorInfo: null,
     errors: {},
     jar: jar,
     tokens: session.tokens || null
@@ -53,20 +56,33 @@ async function inspectSession(session) {
     result.errors.card = error.message;
   }
 
-  let activityTokens = session.tokens && session.tokens.activity ? session.tokens.activity : null;
+  let appTokens = session.tokens && session.tokens.activity ? session.tokens.activity : null;
   try {
     const client = new ActivityClient({
       jar: jar,
-      tokens: activityTokens,
-      onTokens: function (tokens) { activityTokens = tokens; }
+      tokens: appTokens,
+      onTokens: function (tokens) { appTokens = tokens; }
     });
     result.activityUser = await client.ping();
     result.activity = true;
   } catch (error) {
     result.errors.activity = error.message;
   }
-  if (activityTokens) {
-    result.tokens = Object.assign({}, session.tokens || {}, { activity: activityTokens });
+
+  try {
+    const client = new VisitorClient({
+      jar: jar,
+      tokens: appTokens,
+      onTokens: function (tokens) { appTokens = tokens; }
+    });
+    result.visitorInfo = await client.ping();
+    result.visitor = true;
+  } catch (error) {
+    result.errors.visitor = error.message;
+  }
+
+  if (appTokens) {
+    result.tokens = Object.assign({}, session.tokens || {}, { activity: appTokens });
   }
 
   try {
