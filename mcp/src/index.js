@@ -83,6 +83,38 @@ function createMcp(options) {
     });
   }
 
+  function abortControllerFor(ctx) {
+    const controller = new AbortController();
+    if (ctx.signal) {
+      if (ctx.signal.aborted) controller.abort();
+      else ctx.signal.addEventListener('abort', function () { controller.abort(); }, { once: true });
+    }
+    return controller;
+  }
+
+  function startProgress(emit, token) {
+    if (token === undefined || token === null) return null;
+    const startedAt = Date.now();
+    emitProgress(emit, token, 0);
+    const timer = setInterval(function () {
+      emitProgress(emit, token, Date.now() - startedAt);
+    }, progressIntervalMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    return timer;
+  }
+
+  function toolError(error, controller) {
+    if (controller.signal.aborted || (error && error.cancelled)) throw cancelledError();
+    const status = error && error.status ? '（HTTP ' + error.status + '）' : '';
+    return {
+      content: [{
+        type: 'text',
+        text: 'cuc 服务调用失败' + status + '：' + (error && error.message ? error.message : String(error))
+      }],
+      isError: true
+    };
+  }
+
   async function callTool(name, args, context) {
     const ctx = context || {};
     const emit = typeof ctx.emit === 'function' ? ctx.emit : function () {};
@@ -96,39 +128,16 @@ function createMcp(options) {
       throw invalid;
     }
 
-    const controller = new AbortController();
-    if (ctx.signal) {
-      if (ctx.signal.aborted) controller.abort();
-      else ctx.signal.addEventListener('abort', function () { controller.abort(); }, { once: true });
-    }
-
+    const controller = abortControllerFor(ctx);
     const requestKey = ctx.id === undefined || ctx.id === null ? null : String(ctx.id);
     if (requestKey !== null) inflight.set(requestKey, controller);
 
-    const token = ctx.progressToken;
-    let timer = null;
-    const startedAt = Date.now();
-    if (token !== undefined && token !== null) {
-      emitProgress(emit, token, 0);
-      timer = setInterval(function () {
-        emitProgress(emit, token, Date.now() - startedAt);
-      }, progressIntervalMs);
-      if (typeof timer.unref === 'function') timer.unref();
-    }
-
+    const timer = startProgress(emit, ctx.progressToken);
     try {
       const data = await request(spec.path, spec.query, { signal: controller.signal });
       return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
     } catch (error) {
-      if (controller.signal.aborted || (error && error.cancelled)) throw cancelledError();
-      const status = error && error.status ? '（HTTP ' + error.status + '）' : '';
-      return {
-        content: [{
-          type: 'text',
-          text: 'cuc 服务调用失败' + status + '：' + (error && error.message ? error.message : String(error))
-        }],
-        isError: true
-      };
+      return toolError(error, controller);
     } finally {
       if (timer) clearInterval(timer);
       if (requestKey !== null) inflight.delete(requestKey);

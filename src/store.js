@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { CookieJar } = require('./cookies');
+const { CUCError, CODES } = require('./errors');
 
 function homeDir() {
   return process.env.CUC_CLI_HOME || path.join(os.homedir(), '.cuc-cli');
@@ -28,12 +29,17 @@ function browserProfileDir() {
 }
 
 function readJson(file, fallback) {
+  let text;
   try {
-    const text = fs.readFileSync(file, 'utf8');
-    return JSON.parse(text);
+    text = fs.readFileSync(file, 'utf8');
   } catch (error) {
     if (error.code === 'ENOENT') return fallback;
-    return fallback;
+    throw new CUCError(CODES.INTERNAL, '读取配置文件失败：' + file + '（' + error.message + '）');
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new CUCError(CODES.INTERNAL, '配置文件格式错误：' + file + '，请删除后重新登录');
   }
 }
 

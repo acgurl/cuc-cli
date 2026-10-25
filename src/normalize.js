@@ -406,15 +406,21 @@ function normalizeActivityRegistration(row) {
   };
 }
 
+function activitySummaryFields(row) {
+  return {
+    title: row.activity_title || row.title || null,
+    cover: absoluteCampusUrl(row.activity_cover || row.cover),
+    startTime: formatActivityTime(row.activity_start_time || row.start_time),
+    endTime: formatActivityTime(row.activity_end_time || row.end_time),
+    location: row.activity_location || row.location || null
+  };
+}
+
 function normalizeActivityFavorite(row) {
   const r = row || {};
   return {
     id: r.activity === undefined ? r.id : r.activity,
-    title: r.activity_title || r.title || null,
-    cover: absoluteCampusUrl(r.activity_cover || r.cover),
-    startTime: formatActivityTime(r.activity_start_time || r.start_time),
-    endTime: formatActivityTime(r.activity_end_time || r.end_time),
-    location: r.activity_location || r.location || null,
+    ...activitySummaryFields(r),
     categoryName: r.category_name || null,
     favoritedAt: formatActivityTime(r.create_datetime)
   };
@@ -425,11 +431,7 @@ function normalizeActivityTicket(row) {
   return {
     id: r.id === undefined ? null : r.id,
     ticketNo: r.ticket_no || null,
-    title: r.activity_title || r.title || null,
-    cover: absoluteCampusUrl(r.activity_cover || r.cover),
-    startTime: formatActivityTime(r.activity_start_time || r.start_time),
-    endTime: formatActivityTime(r.activity_end_time || r.end_time),
-    location: r.activity_location || r.location || null,
+    ...activitySummaryFields(r),
     sessionName: r.session_name || null,
     checkinStatus: r.checkin_status_label || null
   };

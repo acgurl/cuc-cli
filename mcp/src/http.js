@@ -1,35 +1,20 @@
 'use strict';
 
 const http = require('node:http');
-const crypto = require('node:crypto');
+const { authorize: authorizeRequest, readKey: readKeyValue } = require('../../src/http-auth');
 const { SessionStore } = require('./session');
 const { beginStream, startHeartbeat, stopHeartbeat, sendEvent } = require('./sse');
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26'];
 
-function hashKey(value) {
-  return crypto.createHash('sha256').update(String(value), 'utf8').digest();
-}
-
+// 鉴权实现与 cuc-server 共用，避免安全逻辑分叉。
 function readKey(req, url) {
-  const header = req.headers['x-api-key'];
-  if (typeof header === 'string' && header.trim()) return header.trim();
-  const authorization = req.headers.authorization;
-  if (typeof authorization === 'string') {
-    const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
-    if (match) return match[1].trim();
-  }
-  // EventSource 无法自定义请求头，旧版 SSE 客户端可以用 ?key=。
-  const query = url && url.searchParams.get('key');
-  if (query) return query.trim();
-  return '';
+  return readKeyValue(req, url, { allowQuery: true });
 }
 
 function isAuthorized(req, url, expectedKey) {
-  const provided = readKey(req, url);
-  if (!provided || !expectedKey) return false;
-  return crypto.timingSafeEqual(hashKey(provided), hashKey(expectedKey));
+  return authorizeRequest(req, url, expectedKey, { allowQuery: true });
 }
 
 function sendJson(res, status, body, extraHeaders) {

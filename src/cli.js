@@ -118,6 +118,23 @@ function helpText() {
   ].join('\n') + '\n';
 }
 
+// 总帮助是摘要、子命令帮助是细节，两者用途不同；新增命令时需同步更新 helpText。
+const COMMANDS = {
+  login: function (positionals, flags) { return handleLogin(flags); },
+  logout: function () { return handleLogout(); },
+  status: function (positionals, flags) { return handleStatus(flags); },
+  tt: function (positionals, flags) { return handleTimetable(positionals, flags); },
+  timetable: function (positionals, flags) { return handleTimetable(positionals, flags); },
+  card: function (positionals, flags) { return handleCard(positionals, flags); },
+  activity: function (positionals, flags) { return handleActivity(positionals, flags); },
+  act: function (positionals, flags) { return handleActivity(positionals, flags); },
+  msg: function (positionals, flags) { return handleMessage(positionals, flags); },
+  message: function (positionals, flags) { return handleMessage(positionals, flags); },
+  inbox: function (positionals, flags) { return handleMessage(positionals, flags); },
+  visitor: function (positionals, flags) { return handleVisitor(positionals, flags); },
+  visit: function (positionals, flags) { return handleVisitor(positionals, flags); }
+};
+
 async function dispatch(parsed) {
   const flags = parsed.flags;
   const positionals = parsed.positionals;
@@ -131,17 +148,10 @@ async function dispatch(parsed) {
     return;
   }
 
-  const command = positionals[0];
-  if (command === 'login') return handleLogin(flags);
-  if (command === 'logout') return handleLogout();
-  if (command === 'status') return handleStatus(flags);
-  if (command === 'tt' || command === 'timetable') return handleTimetable(positionals, flags);
-  if (command === 'card') return handleCard(positionals, flags);
-  if (command === 'activity' || command === 'act') return handleActivity(positionals, flags);
-  if (command === 'msg' || command === 'message' || command === 'inbox') return handleMessage(positionals, flags);
-  if (command === 'visitor' || command === 'visit') return handleVisitor(positionals, flags);
+  const handler = COMMANDS[positionals[0]];
+  if (handler) return handler(positionals, flags);
 
-  throw new CUCError(CODES.INVALID_PARAM, '未知命令：' + command + '。运行 cuc --help 查看用法');
+  throw new CUCError(CODES.INVALID_PARAM, '未知命令：' + positionals[0] + '。运行 cuc --help 查看用法');
 }
 
 function handleError(error) {
@@ -168,4 +178,4 @@ async function main(argv) {
   }
 }
 
-module.exports = { main, parseArgs, dispatch };
+module.exports = { main, parseArgs, dispatch, helpText, COMMANDS };

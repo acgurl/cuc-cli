@@ -110,9 +110,11 @@ test('分类、统计、报名、想看、票券与日历归一化', function ()
   const favorite = normalizeActivityFavorite({ activity: 46, activity_title: '讲座', activity_start_time: '2026-09-16 13:00:00' });
   assert.equal(favorite.id, 46);
   assert.equal(favorite.title, '讲座');
+  assert.deepEqual(Object.keys(favorite), ['id', 'title', 'cover', 'startTime', 'endTime', 'location', 'categoryName', 'favoritedAt']);
 
   const ticket = normalizeActivityTicket({ id: 1, ticket_no: 'T-001', activity_title: '演出', activity_start_time: '2026-10-24 10:00:00' });
   assert.equal(ticket.ticketNo, 'T-001');
+  assert.deepEqual(Object.keys(ticket), ['id', 'ticketNo', 'title', 'cover', 'startTime', 'endTime', 'location', 'sessionName', 'checkinStatus']);
 
   const event = normalizeActivityCalendarEvent({
     id: '75',

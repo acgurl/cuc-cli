@@ -2,8 +2,8 @@
 
 const http = require('node:http');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
+const { authorize: authorizeRequest } = require('./http-auth');
 const { HTTP_BLOCKED_FLAGS: BLOCKED_FLAGS, HTTP_BOOLEAN_FLAGS: BOOLEAN_FLAGS } = require('./flags');
 
 const CLI_BIN = path.join(__dirname, '..', 'bin', 'cuc.js');
@@ -77,25 +77,8 @@ function buildArgv(url) {
   return argv;
 }
 
-function hashKey(value) {
-  return crypto.createHash('sha256').update(String(value), 'utf8').digest();
-}
-
-function readKey(req) {
-  const header = req.headers['x-api-key'];
-  if (typeof header === 'string' && header.trim()) return header.trim();
-  const authorization = req.headers.authorization;
-  if (typeof authorization === 'string') {
-    const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
-    if (match) return match[1].trim();
-  }
-  return '';
-}
-
 function authorize(req, expectedKey) {
-  const provided = readKey(req);
-  if (!provided || !expectedKey) return false;
-  return crypto.timingSafeEqual(hashKey(provided), hashKey(expectedKey));
+  return authorizeRequest(req, null, expectedKey);
 }
 
 function runCli(argv, options) {
