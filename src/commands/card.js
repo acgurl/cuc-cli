@@ -5,7 +5,7 @@ const { CUCError, CODES } = require('../errors');
 const { requireSession } = require('../auth/session');
 const { CardClient } = require('../card');
 const { lastMonths } = require('../util');
-const { parseIntegerFlag } = require('./helpers');
+const { parseIntegerFlag, persistSession } = require('./helpers');
 
 function cardHelpText() {
   return [
@@ -26,7 +26,9 @@ async function handleCard(positionals, flags) {
     return;
   }
   const session = requireSession();
-  const client = new CardClient(session.jar);
+  const client = new CardClient(session.jar, {
+    onJarChange: function () { persistSession(session); }
+  });
 
   if (sub === 'balance') {
     const data = await client.account();

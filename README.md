@@ -1,6 +1,6 @@
 # cuc-cli
 
-中国传媒大学 i.cuc 融合门户的**非官方**命令行客户端，覆盖课表、校园卡、活动平台、消息中心与访客门户查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
+中国传媒大学 i.cuc 融合门户的**非官方**命令行客户端，覆盖课表、校园卡、活动平台、消息中心、访客门户与畅课（courses.cuc.edu.cn）查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
 
 - 零第三方依赖，要求 Node.js 22.4+
 - 两种登录：终端密码登录、独立浏览器网页登录（支持扫码 / 短信 / 滑块验证）
@@ -45,6 +45,10 @@ cuc login --web
 cuc status
 cuc tt today
 cuc tt week --week 7
+cuc lms courses
+cuc lms todo
+cuc lms notices --size 10
+cuc lms course 高等数学
 cuc card balance
 cuc card tx --from 2026-10-17 --to 2026-10-24 --size 10
 cuc activity list --time ongoing
@@ -68,7 +72,7 @@ cuc visitor info
 | `cuc login --user 学号` | 指定用户名 |
 | `echo '密码' \| cuc login --password-stdin` | 非交互登录 |
 | `cuc logout` | 清除本地保存的会话 |
-| `cuc status [--json]` | 检查课表 / 校园卡 / 活动平台 / 消息中心 / 访客门户会话是否有效 |
+| `cuc status [--json]` | 检查统一认证与课表 / 校园卡 / 畅课 / 活动平台 / 消息中心 / 访客门户会话是否有效 |
 
 密码登录流程：
 
@@ -77,7 +81,8 @@ cuc visitor info
 3. 提交登录表单，跟随 CAS → `bkjw` 的票据跳转；
 4. 再访问 `pcard` 的 CAS 入口，建立校园卡会话；
 5. 通过消息中心入口建立 `i.cuc.edu.cn` 会话，并换取 `apps.cuc.edu.cn` 的 JWT（活动平台与访客门户共用）；
-6. 把各站点的 Cookie 与令牌保存到本地。
+6. 经 `identity.courses.cuc.edu.cn` 的 Keycloak CAS broker 建立畅课会话；
+7. 把各站点的 Cookie 与令牌保存到本地。
 
 如果 CAS 要求滑块验证码或二次认证，终端无法完成，会提示改用 `cuc login --web`。
 
@@ -89,6 +94,12 @@ cuc visitor info
 4. 抓取 Cookie 并关闭窗口（除非 `--keep`）。
 
 专用 profile 位于 `~/.cuc-cli/browser-profile`，下次网页登录会复用它。
+
+会话保持：
+
+- 统一认证（`sso.cuc.edu.cn`）是各站点会话的唯一来源，本地只保存一份 Cookie 与活动平台 JWT；
+- 课表、校园卡、畅课、活动平台、消息中心、访客门户的登录态各自有独立有效期，任一站点过期时，只要统一认证仍有效，CLI 会在本次调用中清除该站点的旧会话、经 CAS 静默换票并自动重试一次，不需要重新输入密码；
+- 重建后的 Cookie 会回写到 `session.json`；只有统一认证本身过期时才需要重新运行 `cuc login`，此时 `cuc status` 会显示"统一认证 不可用"。
 
 ### 课表
 
@@ -106,6 +117,29 @@ cuc visitor info
 | `cuc tt unscheduled [--term CODE]` | 未排课课程 |
 
 学期代码格式为 `YYYY-YYYY-1` 或 `YYYY-YYYY-2`。
+
+### 畅课
+
+对接 `courses.cuc.edu.cn`（智园 TronClass 畅课），只读查询课程、待办、公告、活动、考试与成绩。登录复用统一认证：站点通过 `identity.courses.cuc.edu.cn` 的 Keycloak，再经 CAS 代理到 `sso.cuc.edu.cn`。
+
+| 命令 | 说明 |
+| --- | --- |
+| `cuc lms courses [--term CODE]` | 我的课程；`--term` 可传 `2026-1`、学期名或 ID |
+| `cuc lms todo [--course ID\|关键词]` | 作业与考试待办 |
+| `cuc lms notices [--course ID\|关键词] [--size N]` | 课程公告，默认最新 20 条 |
+| `cuc lms notice COURSE BULLETIN_ID` | 单条公告正文 |
+| `cuc lms scores [--course ID\|关键词]` | 课程总分、成绩分组与成绩项 |
+| `cuc lms exams [--course ID\|关键词] [--all]` | 考试；默认只看未结束的考试 |
+| `cuc lms course ID\|关键词 [--size N]` | 课程详情：章节、活动、公告、考试、成绩、视频进度 |
+| `cuc lms public [--search TEXT] [--page N] [--size N]` | 公开课；未登录时只显示热门与最新 |
+
+`--course` 和 `course` 子命令都支持课程 ID 或名称关键词，匹配到多门课程时会提示改用 ID。未登录时 `cuc lms public` 走匿名公开接口；登录后可搜索全部公开课。
+
+```bash
+cuc lms course 高等数学
+cuc lms exams --course 线性代数
+cuc lms public --search 竞赛
+```
 
 ### 校园卡
 
@@ -247,6 +281,8 @@ cuc visitor show 2061549
 
 ```bash
 cuc tt today --json
+cuc lms courses --json
+cuc lms todo --json
 cuc card balance --json
 cuc activity list --json
 cuc msg list --json
@@ -269,6 +305,8 @@ CUC_SERVER_KEY=... npm run server
 ```bash
 curl -H "X-API-Key: <KEY>" http://127.0.0.1:8787/tt/today
 curl -H "Authorization: Bearer <KEY>" "http://127.0.0.1:8787/card/tx?from=2026-10-17&to=2026-10-24&size=10"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lms/todo"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lms/courses?term=2026-1"
 ```
 
 映射规则：
@@ -300,7 +338,7 @@ WantedBy=multi-user.target
 
 ### MCP 客户端
 
-`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 6 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
+`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 7 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
 
 默认使用 stdio，由客户端拉起：
 
@@ -345,7 +383,7 @@ CUC_SERVER_KEY="<与 cuc-server 相同>" CUC_MCP_KEY="<随机字符串>" \
 ## 数据与安全
 
 - 所有模块均为只读：活动报名、消息标记已读、访客邀请与审核等写操作都不在 CLI 范围内
-- 会话保存在 `~/.cuc-cli/session.json`，包含 `sso` / `bkjw` / `pcard` / `i.cuc` 的会话 Cookie 与活动平台 JWT，权限为 `0600`
+- 会话保存在 `~/.cuc-cli/session.json`，包含 `sso` / `bkjw` / `pcard` / `i.cuc` / `identity.courses` / `courses` 的会话 Cookie 与活动平台 JWT，权限为 `0600`
 - 密码只在内存中使用，不写入配置或日志；`CUC_PASSWORD` 仅用于非交互场景
 - 配置保存在 `~/.cuc-cli/config.json`，只记录用户名等非敏感信息
 - `openid`、`idserial`、卡号、账号等字段只在内存中使用，不落盘、不输出；访客手机号与证件号只输出脱敏值
@@ -382,7 +420,7 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 
 - 依赖上游页面与接口结构；学校升级后可能需要调整解析规则
 - 密码登录不支持滑块验证码、二次认证、设备绑定等交互步骤，这些情况请使用 `cuc login --web`
-- 会话过期后需要重新登录；可以先用 `cuc status` 确认各站点状态
+- 站点会话过期会自动经统一认证重建；统一认证本身过期后才需要重新登录，可以先用 `cuc status` 确认
 - 网页登录使用独立浏览器 profile，不会读取你日常浏览器的 Cookie；`cuc logout` 也不会清除该 profile
 - HTTP 与 MCP 服务只做单账号转发，不提供多用户、权限分级或后台保活；登录与重新认证需在服务所在机器完成
 - MCP HTTP 模式默认只监听回环地址；暴露到局域网或公网前请设置随机性足够的 `CUC_MCP_KEY`、限制来源并配置 `CUC_MCP_ORIGINS`
@@ -409,6 +447,14 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 - 单条详情接口要求管理权限，`cuc visitor show` 通过在本人记录中扫描定位，记录较多时会多请求几页
 - 邀请访客、审核、入校核验、团体预约与访客管理未接入；访客侧的微信 OAuth 预约与入校凭证也未接入
 
+**畅课**
+
+- 课程成员、考勤记录、成绩排名等接口对学生账号返回 403，CLI 不包含这些数据
+- 作业没有独立列表接口，`cuc lms course` 从课程活动中展示 `homework` 类型
+- 公告聚合、成绩聚合和考试聚合需要逐门课程请求，课程较多时会分几次串行完成；单课程查询只发一次请求
+- 课程详情页对未登录用户关闭，必须先完成统一认证；公开课在未登录时只能看热门与最新
+- 接口属于 TronClass 内部 API，升级后字段可能变化
+
 ## 开发
 
 ```bash
@@ -418,7 +464,7 @@ npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测
 
 pre-commit 钩子位于 `.githooks/pre-commit`，暂存了 `.js` 或 `package.json` 变更时运行 `npm test`，测试不通过则中止提交。
 
-测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/活动/消息/访客归一化、活动令牌与日历范围、消息列表参数、CLI 参数解析、HTTP 服务鉴权与转发，以及 MCP 工具映射、协议处理与 HTTP/SSE 传输。
+测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/畅课/活动/消息/访客归一化、活动令牌与日历范围、消息列表参数、CLI 参数解析、HTTP 服务鉴权与转发，以及 MCP 工具映射、协议处理与 HTTP/SSE 传输。
 
 目录：
 
@@ -435,6 +481,7 @@ src/card.js             校园卡客户端
 src/activity.js         活动平台客户端（CAS 票据换 JWT）
 src/message.js          消息中心客户端（CAS 建立 i.cuc 会话）
 src/visitor.js          访客门户客户端（复用 apps JWT）
+src/lms.js              畅课客户端（courses.cuc.edu.cn）
 src/crypto.js           CAS / 校园卡加密
 src/normalize.js        归一化
 src/http.js             带 Cookie 的 HTTP 客户端

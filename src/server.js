@@ -14,7 +14,7 @@ const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
 const ALLOWED_ROOTS = new Set([
   'status', 'tt', 'timetable', 'card', 'activity', 'act',
-  'msg', 'message', 'inbox', 'visitor', 'visit'
+  'msg', 'message', 'inbox', 'visitor', 'visit', 'lms'
 ]);
 
 // 交互式或改变身份的参数不允许从网络传入。
@@ -31,7 +31,10 @@ const INDEX = {
     'GET /card/tx?from=2026-10-01&to=2026-10-24',
     'GET /activity/show/53',
     'GET /msg/list?filter=unread&size=10',
-    'GET /visitor/my?status=pending'
+    'GET /visitor/my?status=pending',
+    'GET /lms/courses?term=2026-1',
+    'GET /lms/todo',
+    'GET /lms/notices?size=10'
   ],
   note: '只读；login/logout 不暴露；响应为 CLI --json 的原始输出'
 };

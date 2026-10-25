@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { TimetableClient } = require('../src/timetable');
+const { CookieJar } = require('../src/cookies');
 
 const API = 'https://bkjw.cuc.edu.cn/dtjwapp/sys/wdkb/modules/jshkcb/dqxnxq.do';
 const SHELL = 'https://bkjw.cuc.edu.cn/dtjwapp/sys/wdkb/*default/index.do';
@@ -57,6 +58,60 @@ test('角色选中后仍 403 时报上游错误而不是登录失效', async fun
     return error.code === 'UPSTREAM_ERROR' && /403/.test(error.message);
   });
   assert.equal(scripted.calls.filter(function (url) { return url.indexOf('/modules/') !== -1; }).length, 2);
+});
+
+test('课表会话过期时经统一认证静默重建并重试一次', async function () {
+  const loginUrl = 'https://sso.cuc.edu.cn/authserver/login?service=' + encodeURIComponent(SHELL);
+  const client = new TimetableClient(null);
+  const calls = [];
+  let moduleCalls = 0;
+  let shellCalls = 0;
+  let saved = 0;
+  client.onJarChange = function () { saved++; };
+  client.http = {
+    jar: new CookieJar(),
+    request: async function (url) {
+      calls.push(url);
+      moduleCalls++;
+      if (moduleCalls === 1) {
+        return jsonResponse(url, 200, { code: '1', loginURL: loginUrl });
+      }
+      return jsonResponse(url, 200, { code: '0', datas: { dqxnxq: { rows: [{ DM: '2026-2027-1' }] } } });
+    },
+    getPage: async function (url) {
+      shellCalls++;
+      assert.equal(url, SHELL);
+      return { status: 200, url: SHELL, html: 'APPID: "4770397878132218"' };
+    }
+  };
+
+  const data = await client.post('/modules/jshkcb/dqxnxq.do', {}, 'dqxnxq');
+
+  assert.equal(data.rows[0].DM, '2026-2027-1');
+  assert.equal(calls.length, 2);
+  assert.equal(shellCalls, 1);
+  assert.equal(saved, 1);
+});
+
+test('统一认证也过期时提示重新登录，不再盲目重试', async function () {
+  const loginUrl = 'https://sso.cuc.edu.cn/authserver/login?service=' + encodeURIComponent(SHELL);
+  const client = new TimetableClient(null);
+  let moduleCalls = 0;
+  client.http = {
+    jar: new CookieJar(),
+    request: async function (url) {
+      moduleCalls++;
+      return jsonResponse(url, 200, { code: '1', loginURL: loginUrl });
+    },
+    getPage: async function () {
+      return { status: 200, url: 'https://sso.cuc.edu.cn/authserver/login', html: '<title>统一身份认证</title>' };
+    }
+  };
+
+  await assert.rejects(client.post('/modules/jshkcb/dqxnxq.do', {}, 'dqxnxq'), function (error) {
+    return error.code === 'AUTH_REQUIRED' && /统一认证会话已过期/.test(error.message);
+  });
+  assert.equal(moduleCalls, 1);
 });
 
 test('学生信息：缺少 *_DISPLAY 字段时回退到名称字段', async function () {

@@ -156,6 +156,7 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 | `cuc_activity` | `list` / `home` / `show` / `categories` / `my` / `favorites` / `tickets` / `calendar` | `search`、`category`、`time`、`semester`、`page`、`size`、`all`、`id`、`status`、`month`、`start`、`end` |
 | `cuc_message` | `list` / `show` / `apps` | `app`、`filter`、`search`、`page`、`size`、`all`、`id`、`msgId` |
 | `cuc_visitor` | `my` / `pending` / `show` / `info` | `status`、`keyword`、`from`、`to`、`page`、`size`、`all`、`id` |
+| `cuc_lms` | `courses` / `todo` / `notices` / `notice` / `scores` / `exams` / `course` / `public` | `term`、`course`、`page`、`size`、`all`、`id`、`search` |
 | `cuc_request` | - | `path`、`query`（高级用法，直接调用只读接口） |
 
 参数说明：
@@ -167,6 +168,8 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 - `cuc_card` 的 `source`：`auto`（默认）/ `bills` / `tx`。
 - `cuc_card` 的 `type`：`all` / `consumption` / `recharge` / `subsidy` / `transfer`。
 - `cuc_message` 的 `filter`：`all` / `unread` / `collected`。
+- `cuc_lms` 的 `course` action 必须传 `id`；`notice` action 必须同时传 `course` 与 `id`；其余 action 的 `course` 参数是课程 ID 或名称关键词。
+- `cuc_lms` 的 `exams` 默认只返回未结束的考试，`all` 为 `true` 时包含历史考试。
 - `all` 为布尔值，开启后自动翻页获取全部结果。
 
 ## 调用示例

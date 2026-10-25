@@ -59,6 +59,10 @@ test('CLI 冒烟：版本、总帮助与子命令帮助', function () {
     const visitor = run(['visitor'], home);
     assert.equal(visitor.code, 0);
     assert.match(visitor.stdout, /访客门户命令/);
+
+    const lms = run(['lms'], home);
+    assert.equal(lms.code, 0);
+    assert.match(lms.stdout, /畅课命令/);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

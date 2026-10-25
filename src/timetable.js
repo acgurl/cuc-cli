@@ -2,6 +2,7 @@
 
 const { HttpClient, isLoginHtml } = require('./http');
 const { CUCError, CODES, authRequired } = require('./errors');
+const { serviceLogin, serviceTarget } = require('./auth/refresh');
 const Normalize = require('./normalize');
 const { isSsoUrl, todayLocal, weekdayOf, splitTerm } = require('./util');
 
@@ -47,21 +48,36 @@ class TimetableClient {
     this.profileCache = null;
     this.shellHtml = null;
     this.rolePromise = null;
+    this.loginPromise = null;
   }
 
-  async post(path, params, key, retried) {
+  async post(path, params, key, options) {
+    const opts = options || {};
+    try {
+      return await this.postOnce(path, params, key, opts);
+    } catch (error) {
+      // 站点会话过期但统一认证仍有效时，静默重建课表会话后重试一次。
+      if (!error || error.code !== CODES.AUTH_REQUIRED || opts.loginRetried) throw error;
+      await this.relogin(error.details && error.details.loginUrl);
+      return this.post(path, params, key, Object.assign({}, opts, { loginRetried: true, roleRetried: false }));
+    }
+  }
+
+  async postOnce(path, params, key, options) {
+    const opts = options || {};
     const response = await this.http.request(BASE + path, {
       method: 'POST',
       headers: HEADERS,
       body: new URLSearchParams(params || {}).toString(),
       label: '课表接口'
     });
-    if (response.status === 401 || isSsoUrl(response.url)) throw authRequired(response.url);
+    if (response.status === 401) throw authRequired(APP_URL);
+    if (isSsoUrl(response.url)) throw authRequired(response.url);
     // 应用角色未在当前会话中选中时，模块接口一律返回 403；选中角色会换发 _WEU，需重试。
     if (response.status === 403) {
-      if (!retried) {
+      if (!opts.roleRetried) {
         await this.ensureAppRole();
-        return this.post(path, params, key, true);
+        return this.post(path, params, key, Object.assign({}, opts, { roleRetried: true }));
       }
       throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口拒绝访问（HTTP 403），当前账号可能没有该功能的权限');
     }
@@ -69,7 +85,7 @@ class TimetableClient {
     const trimmed = text.trim();
     if (!trimmed) throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口返回了空响应');
     if (trimmed.charAt(0) === '<') {
-      if (isLoginHtml(trimmed)) throw authRequired(response.url);
+      if (isLoginHtml(trimmed)) throw authRequired(response.url || APP_URL);
       throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口返回了 HTML 页面');
     }
     let json;
@@ -100,6 +116,31 @@ class TimetableClient {
     if (id) this.studentId = id;
     this.shellHtml = page.html;
     return page.html;
+  }
+
+  relogin(loginUrl) {
+    const self = this;
+    if (!this.loginPromise) {
+      this.loginPromise = this.doRelogin(loginUrl).finally(function () {
+        self.loginPromise = null;
+      });
+    }
+    return this.loginPromise;
+  }
+
+  async doRelogin(loginUrl) {
+    const jar = this.http.jar;
+    if (!jar) throw authRequired(APP_URL);
+    const target = serviceTarget(loginUrl, APP_URL);
+    // 丢掉课表自己的过期会话，让统一认证重新下发票据；SSO Cookie 保留。
+    jar.clear('bkjw.cuc.edu.cn');
+    this.rolePromise = null;
+    this.shellHtml = null;
+    const page = await serviceLogin(jar, target, { http: this.http, label: '课表重新登录' });
+    const id = extractStudentId(page.html);
+    if (id) this.studentId = id;
+    this.shellHtml = page.html;
+    if (this.onJarChange) this.onJarChange();
   }
 
   ensureAppRole() {

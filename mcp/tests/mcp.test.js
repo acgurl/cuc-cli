@@ -11,7 +11,7 @@ test('工具列表覆盖全部只读命令', function () {
   const tools = listTools();
   assert.deepStrictEqual(
     tools.map(function (tool) { return tool.name; }),
-    ['cuc_status', 'cuc_timetable', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_request']
+    ['cuc_status', 'cuc_timetable', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_request']
   );
 
   const expected = {
@@ -19,7 +19,8 @@ test('工具列表覆盖全部只读命令', function () {
     cuc_card: ['balance', 'bills', 'tx', 'dict'],
     cuc_activity: ['list', 'home', 'show', 'categories', 'my', 'favorites', 'tickets', 'calendar'],
     cuc_message: ['list', 'show', 'apps'],
-    cuc_visitor: ['my', 'pending', 'show', 'info']
+    cuc_visitor: ['my', 'pending', 'show', 'info'],
+    cuc_lms: ['courses', 'todo', 'notices', 'notice', 'scores', 'exams', 'course', 'public']
   };
 
   Object.keys(expected).forEach(function (name) {
@@ -76,6 +77,36 @@ test('buildRequest 映射活动、消息与访客参数', function () {
   );
 });
 
+test('buildRequest 映射畅课参数', function () {
+  assert.deepStrictEqual(
+    buildRequest('cuc_lms', { action: 'courses', term: '2026-1', size: 10 }),
+    { path: '/lms/courses', query: { term: '2026-1', size: 10 } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_lms', { action: 'todo', course: '高等数学' }),
+    { path: '/lms/todo', query: { course: '高等数学' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_lms', { action: 'course', id: 186957, size: 20 }),
+    { path: '/lms/course', query: { id: '186957', size: 20 } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_lms', { action: 'notice', course: '高等数学', id: '115629' }),
+    { path: '/lms/notice', query: { course: '高等数学', id: '115629' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_lms', { action: 'exams', all: true }),
+    { path: '/lms/exams', query: { all: true } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_lms', { action: 'public', search: '竞赛', page: 2 }),
+    { path: '/lms/public', query: { search: '竞赛', page: 2 } }
+  );
+  assert.throws(function () { buildRequest('cuc_lms', { action: 'course' }); }, /需要参数 id/);
+  assert.throws(function () { buildRequest('cuc_lms', { action: 'notice', course: 'x' }); }, /需要参数 id/);
+  assert.throws(function () { buildRequest('cuc_lms', { action: 'todo', id: 1 }); }, /不支持参数/);
+});
+
 test('buildRequest 拒绝非法工具、参数与取值', function () {
   assert.throws(function () { buildRequest('cuc_unknown', {}); }, /未知工具/);
   assert.throws(function () { buildRequest('cuc_timetable', {}); }, /action 应为/);
@@ -116,7 +147,7 @@ test('initialize 回显协议版本并声明工具能力', async function () {
 test('tools/list 返回全部工具，ping 返回空结果', async function () {
   const handle = createMcp({ request: async function () { return {}; } });
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 7);
+  assert.strictEqual(list.result.tools.length, 8);
   const ping = await handle({ jsonrpc: '2.0', id: 3, method: 'ping' });
   assert.deepStrictEqual(ping.result, {});
 });

@@ -9,6 +9,7 @@ const { loginWithBrowser } = require('../auth/browser');
 const { inspectSession, persistRefreshed } = require('../auth/session');
 const { TimetableClient } = require('../timetable');
 const { MessageClient } = require('../message');
+const { LmsClient } = require('../lms');
 const { acquireTokens: acquireActivityTokens } = require('../apps-portal');
 
 function readStdin() {
@@ -43,9 +44,20 @@ async function establishMessageSession(jar) {
   }
 }
 
+async function establishLmsSession(jar) {
+  try {
+    await new LmsClient(jar).ensureLogin();
+    return true;
+  } catch (error) {
+    Out.printWarning('畅课会话未建立：' + error.message);
+    return false;
+  }
+}
+
 async function prepareLoginSession(result) {
   const tokens = await activityTokensFor(result.jar);
   await establishMessageSession(result.jar);
+  await establishLmsSession(result.jar);
   return tokens ? { activity: tokens } : null;
 }
 
@@ -123,7 +135,13 @@ async function handleStatus(flags) {
   Out.printStatus('正在检查会话…');
   const result = await inspectSession(session);
   const refreshed = persistRefreshed(session, result.jar, result.tokens);
-  const valid = result.timetable || result.card || result.activity;
+  const sitesUp = result.timetable || result.card || result.lms || result.activity || result.message || result.visitor;
+  const valid = result.sso || sitesUp;
+
+  let title;
+  if (result.sso) title = sitesUp ? '会话有效' : '统一认证有效，站点会话不可用';
+  else if (sitesUp) title = '统一认证已过期（站点缓存仍部分可用）';
+  else title = '会话已过期';
 
   let profile = null;
   if (result.timetable) {
@@ -138,11 +156,13 @@ async function handleStatus(flags) {
     Out.printJson({
       loggedIn: true,
       valid: valid,
+      sso: result.sso,
       source: session.source,
       username: session.username,
       updatedAt: session.updatedAt,
       timetable: result.timetable,
       card: result.card,
+      lms: result.lms,
       activity: result.activity,
       activityUser: result.activityUser,
       message: result.message,
@@ -155,12 +175,14 @@ async function handleStatus(flags) {
     return;
   }
 
-  Out.printTitle(valid ? '会话有效' : '会话已过期');
+  Out.printTitle(title);
   Out.printKeyValues([
     ['来源', session.source === 'web' ? '网页登录' : '密码登录'],
     ['保存时间', session.updatedAt || '未知'],
+    ['统一认证', result.sso ? Out.green('可用') : Out.red('不可用')],
     ['课表站点', result.timetable ? Out.green('可用') : Out.red('不可用')],
     ['校园卡站点', result.card ? Out.green('可用') : Out.red('不可用')],
+    ['畅课平台', result.lms ? Out.green('可用') : Out.red('不可用')],
     ['活动平台', result.activity ? Out.green('可用') : Out.red('不可用')],
     ['消息中心', result.message ? Out.green('可用') : Out.red('不可用')],
     ['访客门户', result.visitor ? Out.green('可用') : Out.red('不可用')]
@@ -170,12 +192,18 @@ async function handleStatus(flags) {
     if (who) Out.printKeyValues([['身份', who]]);
   }
   if (refreshed) Out.printStatus('已刷新并保存会话');
-  if (!valid) Out.printStatus('运行 cuc login 或 cuc login --web 重新登录');
-  if (result.errors.timetable) Out.printWarning(result.errors.timetable);
-  if (result.errors.card) Out.printWarning(result.errors.card);
-  if (result.errors.activity) Out.printWarning(result.errors.activity);
-  if (result.errors.message) Out.printWarning(result.errors.message);
-  if (result.errors.visitor) Out.printWarning(result.errors.visitor);
+  if (!result.sso) {
+    Out.printStatus('运行 cuc login 或 cuc login --web 重新登录');
+  } else if (!sitesUp) {
+    Out.printStatus('统一认证仍然有效，站点会话会在下次调用时自动重建');
+  }
+  const printed = new Set();
+  ['timetable', 'card', 'lms', 'activity', 'message', 'visitor'].forEach(function (site) {
+    const message = result.errors[site];
+    if (!message || printed.has(message)) return;
+    printed.add(message);
+    Out.printWarning(message);
+  });
 }
 
 module.exports = { handleLogin, handleLogout, handleStatus };

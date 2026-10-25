@@ -2,6 +2,7 @@
 
 const { HttpClient, isLoginHtml } = require('./http');
 const { CUCError, CODES, authRequired } = require('./errors');
+const { serviceLogin, SSO_EXPIRED_MESSAGE } = require('./auth/refresh');
 const { sealIdserial, unwrapCardEnvelope } = require('./crypto');
 const Normalize = require('./normalize');
 const { isSsoUrl, htmlTitle, todayLocal, addDays, lastMonths, isDateString, sleep } = require('./util');
@@ -95,27 +96,51 @@ function isCardLoginHtml(html) {
 }
 
 class CardClient {
-  constructor(jar) {
+  constructor(jar, options) {
+    const opts = options || {};
     this.http = new HttpClient({ jar: jar });
+    this.onJarChange = typeof opts.onJarChange === 'function' ? opts.onJarChange : null;
     this.context = null;
     this.bootstrapPromise = null;
-    this.reauthTried = false;
+    this.loginPromise = null;
   }
 
-  async reauthenticate() {
-    if (this.reauthTried || !this.http.jar) return false;
-    this.reauthTried = true;
-    this.http.jar.clear('pcard.cuc.edu.cn');
-    const page = await this.http.getPage(BASE + '/casClient/login', { label: '校园卡重新登录' });
-    if (isSsoUrl(page.url) || isCardLoginHtml(page.html)) throw authRequired(page.url);
-    return true;
+  needsLogin(page) {
+    return page.status === 401 || page.status === 403 || isSsoUrl(page.url) || isCardLoginHtml(page.html);
   }
 
-  async fetchPage(path) {
+  relogin() {
+    const self = this;
+    if (!this.loginPromise) {
+      this.loginPromise = this.doRelogin().finally(function () {
+        self.loginPromise = null;
+      });
+    }
+    return this.loginPromise;
+  }
+
+  async doRelogin() {
+    const jar = this.http.jar;
+    if (!jar) throw authRequired(BASE + '/casClient/login');
+    // 丢弃校园卡自己的过期会话，统一认证 Cookie 保留，失效时由 serviceLogin 报错。
+    jar.clear('pcard.cuc.edu.cn');
+    this.context = null;
+    await serviceLogin(jar, BASE + '/casClient/login', {
+      http: this.http,
+      label: '校园卡重新登录',
+      message: SSO_EXPIRED_MESSAGE,
+      isLoggedOut: function (page) { return isCardLoginHtml(page.html); }
+    });
+    if (this.onJarChange) this.onJarChange();
+  }
+
+  async fetchPage(path, options) {
+    const opts = options || {};
     const page = await this.http.getPage(BASE + path, { label: '校园卡站点' });
-    if (page.status === 401 || page.status === 403 || isSsoUrl(page.url)) throw authRequired(page.url);
-    if (isCardLoginHtml(page.html)) throw authRequired(page.url);
-    return page;
+    if (!this.needsLogin(page)) return page;
+    if (opts.relogin) throw authRequired(page.url, SSO_EXPIRED_MESSAGE);
+    await this.relogin();
+    return this.fetchPage(path, { relogin: true });
   }
 
   // /index 会下发新的匿名 servicehall，必须丢弃它的 Set-Cookie 以免覆盖登录会话；
@@ -160,16 +185,7 @@ class CardClient {
       try {
         let page;
         if (i === 0) {
-          try {
-            page = await this.fetchPage('/casClient/login');
-          } catch (error) {
-            // 网页登录可能抓到登录前的 servicehall；用 CAS 票据重建一次校园卡会话。
-            if (error.code === CODES.AUTH_REQUIRED && await this.reauthenticate()) {
-              page = await this.fetchPage('/casClient/login');
-            } else {
-              throw error;
-            }
-          }
+          page = await this.fetchPage('/casClient/login');
         } else if (i === 1) {
           page = await this.fetchPage('/ykt/myaccount?code=5');
         } else if (i === 2) {
@@ -225,7 +241,8 @@ class CardClient {
     }
   }
 
-  async postJson(path, body) {
+  async postJson(path, body, options) {
+    const opts = options || {};
     const context = await this.bootstrap();
     const url = BASE + path + '?openid=' + encodeURIComponent(context.openid);
     const response = await this.http.request(url, {
@@ -239,15 +256,20 @@ class CardClient {
       label: '校园卡接口'
     });
     if (response.status === 401 || response.status === 403 || isSsoUrl(response.url)) {
+      await response.text().catch(function () {});
       this.context = null;
-      throw authRequired(response.url);
+      if (opts.relogin) throw authRequired(response.url, SSO_EXPIRED_MESSAGE);
+      await this.relogin();
+      return this.postJson(path, body, { relogin: true });
     }
     const text = await response.text();
     if (!text || !text.trim()) throw new CUCError(CODES.UPSTREAM_ERROR, '校园卡接口返回空响应');
     if (text.trim().charAt(0) === '<') {
       if (isCardLoginHtml(text)) {
         this.context = null;
-        throw authRequired(response.url);
+        if (opts.relogin) throw authRequired(response.url, SSO_EXPIRED_MESSAGE);
+        await this.relogin();
+        return this.postJson(path, body, { relogin: true });
       }
       throw new CUCError(CODES.UPSTREAM_ERROR, '校园卡接口返回了 HTML 页面');
     }
@@ -278,6 +300,8 @@ class CardClient {
         const data = await this.postJson('/business/getCardUserInfoByIdserial', sealed);
         return Normalize.normalizeAccount(data);
       } catch (error) {
+        // 自动重建会话后仍要求登录，说明统一认证已过期，重试没有意义。
+        if (error && error.code === CODES.AUTH_REQUIRED) throw error;
         lastError = error;
         this.context = null;
         this.bootstrapPromise = null;

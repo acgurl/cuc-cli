@@ -49,6 +49,7 @@ const PARAMS = {
   start: { type: 'string', description: '开始日期 YYYY-MM-DD' },
   end: { type: 'string', description: '结束日期 YYYY-MM-DD' },
   id: { type: 'string', description: '资源 ID' },
+  course: { type: 'string', description: '课程 ID 或名称关键词' },
   msgId: { type: 'string', flag: 'msg-id', description: '消息 ID（与收件箱 ID 不同时使用）' },
   app: { type: 'string', description: '应用名称或 ID' },
   filter: { type: 'string', enum: ['all', 'unread', 'collected'], description: '全部 / 未读 / 收藏' },
@@ -58,7 +59,7 @@ const PARAMS = {
 const TOOLS = [
   {
     name: 'cuc_status',
-    description: '检查课表、校园卡、活动平台、消息中心、访客门户的会话是否有效，并返回本地保存的登录信息。',
+    description: '检查统一认证与课表、校园卡、活动平台、消息中心、访客门户的会话是否有效，并返回本地保存的登录信息。',
     path: ['status']
   },
   {
@@ -136,6 +137,21 @@ const TOOLS = [
       pending: {},
       show: { id: true },
       info: {}
+    }
+  },
+  {
+    name: 'cuc_lms',
+    description: '畅课（courses.cuc.edu.cn）只读查询。action：courses（我的课程，可选 term、page、size）、todo（待办，可选 course）、notices（课程公告，可选 course、size）、notice（公告正文，需要 course 与 id）、scores（成绩，可选 course）、exams（考试，可选 course、all）、course（课程详情，需要 id，可选 size）、public（公开课，可选 search、page、size）。course 参数可以是课程 ID 或名称关键词。',
+    path: ['lms'],
+    actions: {
+      courses: { term: 'term', page: 'page', size: 'size' },
+      todo: { course: 'course' },
+      notices: { course: 'course', size: 'size' },
+      notice: { course: true, id: true },
+      scores: { course: 'course' },
+      exams: { course: 'course', all: 'all' },
+      course: { id: true, size: 'size' },
+      public: { search: 'search', page: 'page', size: 'size' }
     }
   },
   {

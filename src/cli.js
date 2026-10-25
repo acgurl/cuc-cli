@@ -8,6 +8,7 @@ const { handleCard } = require('./commands/card');
 const { handleActivity } = require('./commands/activity');
 const { handleMessage } = require('./commands/message');
 const { handleVisitor } = require('./commands/visitor');
+const { handleLms } = require('./commands/lms');
 const { BOOLEAN_FLAGS } = require('./flags');
 
 
@@ -102,6 +103,16 @@ function helpText() {
     '  cuc visitor show ID            访客预约详情',
     '  cuc visitor info               邀请权限、车辆与名额限制',
     '',
+    '畅课（courses.cuc.edu.cn）',
+    '  cuc lms courses [--term CODE] [--page N] [--size N]',
+    '  cuc lms todo [--course ID|关键词]',
+    '  cuc lms notices [--course ID|关键词] [--size N]',
+    '  cuc lms notice COURSE BULLETIN_ID',
+    '  cuc lms scores [--course ID|关键词]',
+    '  cuc lms exams [--course ID|关键词] [--all]',
+    '  cuc lms course ID|关键词 [--size N]',
+    '  cuc lms public [--search TEXT] [--page N] [--size N]',
+    '',
     '通用选项',
     '  --json                         输出原始 JSON',
     '  --no-color                     关闭颜色',
@@ -132,7 +143,8 @@ const COMMANDS = {
   message: function (positionals, flags) { return handleMessage(positionals, flags); },
   inbox: function (positionals, flags) { return handleMessage(positionals, flags); },
   visitor: function (positionals, flags) { return handleVisitor(positionals, flags); },
-  visit: function (positionals, flags) { return handleVisitor(positionals, flags); }
+  visit: function (positionals, flags) { return handleVisitor(positionals, flags); },
+  lms: function (positionals, flags) { return handleLms(positionals, flags); }
 };
 
 async function dispatch(parsed) {

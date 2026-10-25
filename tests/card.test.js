@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { CardClient } = require('../src/card');
+const { CookieJar } = require('../src/cookies');
 
 function makeClient(total) {
   const client = new CardClient(null);
@@ -90,6 +91,49 @@ test('上游账单标记来源', async function () {
   const result = await client.bills(3);
   assert.equal(result.source, 'bills');
   assert.deepEqual(result.months.map(function (item) { return item.amount; }), [0, 12.34, 0]);
+});
+
+test('校园卡会话过期时经统一认证重建并重试一次', async function () {
+  const client = new CardClient(null);
+  let loginCalls = 0;
+  let targetCalls = 0;
+  let saved = 0;
+  client.onJarChange = function () { saved++; };
+  client.http = {
+    jar: new CookieJar(),
+    getPage: async function (url) {
+      if (url.indexOf('/casClient/login') !== -1) {
+        loginCalls++;
+        return { status: 200, url: 'https://pcard.cuc.edu.cn/servicehall/index', html: '<html>ok</html>' };
+      }
+      targetCalls++;
+      if (targetCalls === 1) {
+        return { status: 200, url: 'https://sso.cuc.edu.cn/authserver/login?service=x', html: '<title>统一身份认证</title>' };
+      }
+      return { status: 200, url: url, html: '<html>ok</html>' };
+    }
+  };
+
+  const page = await client.fetchPage('/ykt/myaccount?code=5');
+
+  assert.equal(page.status, 200);
+  assert.equal(loginCalls, 1);
+  assert.equal(targetCalls, 2);
+  assert.equal(saved, 1);
+});
+
+test('统一认证过期时校园卡直接报登录失效', async function () {
+  const client = new CardClient(null);
+  client.http = {
+    jar: new CookieJar(),
+    getPage: async function (url) {
+      return { status: 200, url: 'https://sso.cuc.edu.cn/authserver/login?service=x', html: '<title>统一身份认证</title>' };
+    }
+  };
+
+  await assert.rejects(client.fetchPage('/ykt/myaccount?code=5'), function (error) {
+    return error.code === 'AUTH_REQUIRED' && /统一认证会话已过期/.test(error.message);
+  });
 });
 
 test('指定页码且 all 时从该页取到末页', async function () {

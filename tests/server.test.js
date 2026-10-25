@@ -23,6 +23,14 @@ test('buildArgv 把路径映射为命令、把查询参数映射为选项', func
     ['card', 'tx', '--from', '2026-10-01', '--to', '2026-10-24', '--size', '10', '--json']
   );
   assert.deepStrictEqual(buildArgv(url('/status')), ['status', '--json']);
+  assert.deepStrictEqual(
+    buildArgv(url('/lms/courses?term=2026-1&size=10')),
+    ['lms', 'courses', '--term', '2026-1', '--size', '10', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/lms/course/186957')),
+    ['lms', 'course', '186957', '--json']
+  );
 });
 
 test('buildArgv 处理布尔选项并忽略重复项', function () {

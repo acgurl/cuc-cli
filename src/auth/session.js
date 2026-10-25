@@ -6,10 +6,12 @@ const { isSsoUrl } = require('../util');
 const { CookieJar } = require('../cookies');
 const { loadSession, saveSession } = require('../store');
 const { PCARD_LOGIN } = require('./cas');
+const { ssoAlive } = require('./refresh');
 const { TimetableClient } = require('../timetable');
 const { ActivityClient } = require('../activity');
 const { MessageClient } = require('../message');
 const { VisitorClient } = require('../visitor');
+const { LmsClient } = require('../lms');
 
 function requireSession() {
   const session = loadSession();
@@ -49,8 +51,10 @@ async function inspectSession(session) {
   const jar = CookieJar.fromJSON(session.jar.toJSON());
   const http = new HttpClient({ jar: jar });
   const result = {
+    sso: false,
     timetable: false,
     card: false,
+    lms: false,
     activity: false,
     activityUser: null,
     message: false,
@@ -62,6 +66,9 @@ async function inspectSession(session) {
     tokens: session.tokens || null
   };
 
+  // 统一认证是所有站点会话的唯一来源；它失效时各站点只能依赖缓存。
+  await probe(result, 'sso', function () { return ssoAlive(jar); });
+
   await probe(result, 'timetable', async function () {
     // 只探测外壳页会漏掉模块接口 403，必须调用一次真实接口。
     const term = await new TimetableClient(jar).currentTerm();
@@ -71,6 +78,10 @@ async function inspectSession(session) {
   await probe(result, 'card', async function () {
     const page = await http.getPage(PCARD_LOGIN, { label: '校园卡站点' });
     return !isSsoUrl(page.url) && !isLoginHtml(page.html);
+  });
+
+  await probe(result, 'lms', function () {
+    return new LmsClient(jar).ping();
   });
 
   let appTokens = session.tokens && session.tokens.activity ? session.tokens.activity : null;
