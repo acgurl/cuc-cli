@@ -374,6 +374,26 @@ test('HTTP 接入：Origin 白名单、预检与健康检查', async function ()
   });
 });
 
+test('HTTP 接入：origins 含 * 时放行任意来源', async function () {
+  await withMcpServer({ origins: ['*'] }, async function (base) {
+    const preflight = await fetch(base + '/mcp', {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://any.test', 'Access-Control-Request-Method': 'POST' }
+    });
+    assert.strictEqual(preflight.status, 204);
+    assert.strictEqual(preflight.headers.get('access-control-allow-origin'), '*');
+
+    const allowed = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Origin: 'http://any.test', Accept: 'application/json' }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
+    });
+    assert.strictEqual(allowed.status, 200);
+    assert.strictEqual(allowed.headers.get('access-control-allow-origin'), '*');
+    assert.strictEqual(allowed.headers.get('vary'), null);
+  });
+});
+
 test('Streamable HTTP：GET /mcp 保持服务端 SSE 流并发送心跳', async function () {
   await withMcpServer({ heartbeatMs: 20 }, async function (base) {
     const init = await initialize(base);

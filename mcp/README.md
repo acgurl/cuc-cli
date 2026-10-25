@@ -118,6 +118,8 @@ claude mcp add --transport http cuc http://127.0.0.1:8788/mcp \
 CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp.js --http
 ```
 
+`CUC_MCP_ORIGINS="*"` 放行任意来源并返回 `Access-Control-Allow-Origin: *`，只在监听回环地址且 Key 足够随机时使用。
+
 服务端会处理 `OPTIONS` 预检，并放行 `X-API-Key`、`Authorization`、`MCP-Protocol-Version`、`Mcp-Session-Id` 等请求头。
 
 ### 流式调用、进度与取消
@@ -140,7 +142,7 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 | `CUC_MCP_KEY` | HTTP | MCP 端鉴权 Key；未设置时回退到 `CUC_SERVER_KEY` |
 | `CUC_MCP_HOST` | HTTP | 监听地址，默认 `127.0.0.1` |
 | `CUC_MCP_PORT` | HTTP | 监听端口，默认 `8788` |
-| `CUC_MCP_ORIGINS` | HTTP | 允许的浏览器来源，逗号分隔；未配置时拒绝带 `Origin` 的请求 |
+| `CUC_MCP_ORIGINS` | HTTP | 允许的浏览器来源，逗号分隔，`*` 表示任意来源；未配置时拒绝带 `Origin` 的请求 |
 | `CUC_MCP_HEARTBEAT_MS` | HTTP | SSE 心跳间隔，默认 `15000` |
 | `CUC_MCP_SESSION_TTL_MS` | HTTP | Streamable HTTP 会话空闲时间，默认 30 分钟 |
 

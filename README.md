@@ -372,7 +372,7 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 | `CUC_MCP_KEY` | MCP HTTP 模式的 API Key；未设置时回退到 `CUC_SERVER_KEY` |
 | `CUC_MCP_HOST` | MCP HTTP 监听地址，默认 `127.0.0.1` |
 | `CUC_MCP_PORT` | MCP HTTP 监听端口，默认 `8788` |
-| `CUC_MCP_ORIGINS` | MCP HTTP 允许的浏览器来源，逗号分隔 |
+| `CUC_MCP_ORIGINS` | MCP HTTP 允许的浏览器来源，逗号分隔，`*` 表示任意来源 |
 | `CUC_MCP_HEARTBEAT_MS` | MCP SSE 心跳间隔，默认 `15000` |
 | `CUC_MCP_TIMEOUT_MS` | MCP 单次上游调用超时，默认 `90000` |
 

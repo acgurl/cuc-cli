@@ -129,7 +129,7 @@ function parseMessages(raw) {
 
 function setCorsHeaders(res, origin) {
   res.setHeader('Access-Control-Allow-Origin', origin);
-  res.setHeader('Vary', 'Origin');
+  if (origin !== '*') res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Headers', [
     'Content-Type', 'X-API-Key', 'Authorization', 'MCP-Protocol-Version', 'Mcp-Session-Id'
   ].join(', '));
@@ -146,6 +146,7 @@ function createHttpServer(options) {
   const handle = opts.handle;
   const key = opts.key;
   const origins = opts.origins || [];
+  const allowAnyOrigin = origins.indexOf('*') !== -1;
   const heartbeatMs = opts.heartbeatMs || 15000;
   const sessionTtlMs = opts.sessionTtlMs || 30 * 60 * 1000;
   const logging = opts.log !== false;
@@ -390,10 +391,10 @@ function createHttpServer(options) {
   async function route(req, res, url) {
     const origin = req.headers.origin;
     if (origin) {
-      if (origins.indexOf(origin) === -1) {
+      if (!allowAnyOrigin && origins.indexOf(origin) === -1) {
         return sendJson(res, 403, { error: '不允许的 Origin：' + origin });
       }
-      setCorsHeaders(res, origin);
+      setCorsHeaders(res, allowAnyOrigin ? '*' : origin);
     }
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
