@@ -3,7 +3,7 @@
 const { CUCError, CODES } = require('./errors');
 const { AppsPortalClient } = require('./apps-portal');
 const { normalizeVisitorAppointment, normalizeVisitorInviteConfig } = require('./normalize');
-const { collectPages } = require('./util');
+const { collectPages, findInPages } = require('./util');
 
 const APP = 'https://apps.cuc.edu.cn';
 const APP_LOGIN = APP + '/login';
@@ -140,15 +140,17 @@ class VisitorClient extends AppsPortalClient {
 
   async find(id) {
     const key = String(id);
-    for (let page = 1; page <= MAX_PAGES; page++) {
+    const found = await findInPages(async function (page) {
       const json = await this.request('my-visitors/', { page: page, limit: 50 });
       const data = json.data || {};
-      const rows = Array.isArray(data.items) ? data.items : [];
-      const found = rows.find(function (row) { return String(row.id) === key; });
-      if (found) return normalizeVisitorAppointment(found);
-      if (!rows.length || page >= Math.ceil((Number(data.total) || 0) / 50)) break;
-    }
-    return null;
+      return {
+        items: Array.isArray(data.items) ? data.items : [],
+        last: page >= Math.ceil((Number(data.total) || 0) / 50)
+      };
+    }, function (row) {
+      return String(row.id) === key;
+    }, { maxPages: MAX_PAGES });
+    return found ? normalizeVisitorAppointment(found) : null;
   }
 
   async ping() {

@@ -1,9 +1,9 @@
 'use strict';
 
-const { HttpClient, isLoginHtml } = require('./http');
+const { HttpClient, isLoginHtml, parseJsonBody } = require('./http');
 const { CUCError, CODES, authRequired, upstreamMessage } = require('./errors');
 const { SSO } = require('./auth/cas');
-const { isSsoUrl, compact, buildQuery, collectPages } = require('./util');
+const { isSsoUrl, compact, buildQuery, collectPages, findInPages } = require('./util');
 const {
   normalizeMessageApp,
   normalizeMessage,
@@ -56,15 +56,11 @@ class MessageClient {
       return { unauthorized: true, status: response.status };
     }
     const text = await response.text();
-    if (!text || !text.trim()) {
-      throw new CUCError(CODES.UPSTREAM_ERROR, '消息中心返回空响应');
-    }
-    let json;
-    try {
-      json = JSON.parse(text);
-    } catch (error) {
-      throw new CUCError(CODES.UPSTREAM_ERROR, '消息中心返回了非 JSON 响应');
-    }
+    const json = parseJsonBody(text, {
+      label: '消息中心',
+      emptyMessage: '消息中心返回空响应',
+      invalidMessage: '消息中心返回了非 JSON 响应'
+    });
     return { json: json, status: response.status };
   }
 
@@ -186,21 +182,21 @@ class MessageClient {
     const opts = options || {};
     const key = String(id);
     const appId = opts.appId || ALL_APP_ID;
-    for (let page = 1; page <= MAX_PAGES; page++) {
+    const found = await findInPages(async function (page) {
       const data = await this.request('/user/msg', {
         appId: appId,
         current: page,
         size: 50,
         sendType: -1
       });
-      const rows = Array.isArray(data.records) ? data.records : [];
-      const found = rows.find(function (row) {
-        return String(row.id) === key || String(row.msgId) === key;
-      });
-      if (found) return normalizeMessage(found);
-      if (!rows.length || page >= (Number(data.pages) || 0)) break;
-    }
-    return null;
+      return {
+        items: Array.isArray(data.records) ? data.records : [],
+        last: page >= (Number(data.pages) || 0)
+      };
+    }, function (row) {
+      return String(row.id) === key || String(row.msgId) === key;
+    }, { maxPages: MAX_PAGES });
+    return found ? normalizeMessage(found) : null;
   }
 
   async detail(options) {

@@ -4,9 +4,9 @@ const http = require('node:http');
 const { authorize: authorizeRequest, readKey: readKeyValue } = require('../../src/http-auth');
 const { SessionStore } = require('./session');
 const { beginStream, startHeartbeat, stopHeartbeat, sendEvent } = require('./sse');
+const { STREAMABLE_HTTP_VERSIONS } = require('./protocol');
 
 const MAX_BODY_BYTES = 1024 * 1024;
-const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26'];
 
 // 鉴权实现与 cuc-server 共用，避免安全逻辑分叉。
 function readKey(req, url) {
@@ -95,6 +95,22 @@ function parseMessages(raw) {
   return { batch: batch, messages: messages };
 }
 
+async function readRpcMessages(req, res) {
+  let raw;
+  try {
+    raw = await readBody(req);
+  } catch (error) {
+    sendJson(res, error.status || 400, { error: error.message || '无法读取请求体' });
+    return null;
+  }
+  try {
+    return parseMessages(raw);
+  } catch (error) {
+    sendRpcError(res, error.status || 400, error.rpc || -32600, error.message);
+    return null;
+  }
+}
+
 function setCorsHeaders(res, origin) {
   res.setHeader('Access-Control-Allow-Origin', origin);
   if (origin !== '*') res.setHeader('Vary', 'Origin');
@@ -126,70 +142,93 @@ function createHttpServer(options) {
     return typeof value === 'string' ? value.trim() : '';
   }
 
-  async function streamablePost(req, res, url) {
-    if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) {
-      return sendJson(res, 415, { error: 'Content-Type 必须是 application/json' });
-    }
-
-    let raw;
-    try {
-      raw = await readBody(req);
-    } catch (error) {
-      return sendJson(res, error.status || 400, { error: error.message || '无法读取请求体' });
-    }
-
-    let parsed;
-    try {
-      parsed = parseMessages(raw);
-    } catch (error) {
-      return sendRpcError(res, error.status || 400, error.rpc || -32600, error.message);
-    }
-    const messages = parsed.messages;
-
+  function checkProtocolVersion(req, res) {
     const version = req.headers['mcp-protocol-version'];
-    if (version && SUPPORTED_VERSIONS.indexOf(String(version)) === -1) {
-      return sendRpcError(res, 400, -32600, '不支持的 MCP 协议版本：' + version);
+    if (version && STREAMABLE_HTTP_VERSIONS.indexOf(String(version)) === -1) {
+      sendRpcError(res, 400, -32600, '不支持的 MCP 协议版本：' + version);
+      return false;
     }
+    return true;
+  }
 
-    const initialize = messages.find(function (message) { return message.method === 'initialize'; });
+  function resolveStreamableSession(req, res, messages) {
+    const initialize = messages.some(function (message) { return message.method === 'initialize'; });
     const sessionId = sessionFromHeader(req);
     let session;
 
     if (initialize) {
-      if (sessionId && store.get(sessionId)) {
-        session = store.get(sessionId);
-      } else {
-        session = store.add(store.create('streamable'));
-      }
+      session = sessionId && store.get(sessionId) ? store.get(sessionId) : store.add(store.create('streamable'));
     } else {
       if (!sessionId) {
-        return sendRpcError(res, 400, -32600, '缺少 Mcp-Session-Id 请求头');
+        sendRpcError(res, 400, -32600, '缺少 Mcp-Session-Id 请求头');
+        return null;
       }
       session = store.getByKind(sessionId, 'streamable');
       if (!session) {
-        return sendRpcError(res, 404, -32600, '会话不存在或已过期');
+        sendRpcError(res, 404, -32600, '会话不存在或已过期');
+        return null;
       }
     }
     store.touch(session);
+    return { session: session, initialize: initialize };
+  }
 
-    const responseHeaders = initialize ? { 'Mcp-Session-Id': session.id } : {};
-    const accept = String(req.headers.accept || '');
-    const useSse = accept.indexOf('text/event-stream') !== -1;
-    const requests = messages.filter(isRequest);
-
+  function createRequestContext(req, res, session, useSse) {
     const controller = new AbortController();
     session.controllers.add(controller);
     res.on('close', function () {
       session.controllers.delete(controller);
       if (!res.writableEnded) controller.abort();
     });
-    const context = {
+    return {
       emit: useSse ? function (payload) { sendEvent(res, payload); } : function () {},
       signal: controller.signal
     };
+  }
+
+  function respondJson(res, responses, batch, responseHeaders) {
+    if (!responses.length) {
+      res.writeHead(202, responseHeaders);
+      res.end();
+      return;
+    }
+    sendJson(res, 200, batch ? responses : responses[0], responseHeaders);
+  }
+
+  async function respondSse(res, session, messages, context, responseHeaders) {
+    beginStream(res, responseHeaders);
+    const heartbeat = startHeartbeat(res, function () { store.touch(session); }, heartbeatMs);
+    try {
+      for (const message of messages) {
+        const response = await handle(message, context);
+        if (response) sendEvent(res, response);
+      }
+    } finally {
+      stopHeartbeat(heartbeat);
+      if (!res.writableEnded) res.end();
+    }
+  }
+
+  async function streamablePost(req, res) {
+    if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) {
+      return sendJson(res, 415, { error: 'Content-Type 必须是 application/json' });
+    }
+
+    const parsed = await readRpcMessages(req, res);
+    if (!parsed) return;
+    if (!checkProtocolVersion(req, res)) return;
+
+    const resolved = resolveStreamableSession(req, res, parsed.messages);
+    if (!resolved) return;
+    const session = resolved.session;
+    const responseHeaders = resolved.initialize ? { 'Mcp-Session-Id': session.id } : {};
+
+    const useSse = String(req.headers.accept || '').indexOf('text/event-stream') !== -1;
+    const requests = parsed.messages.filter(isRequest);
+    const context = createRequestContext(req, res, session, useSse);
 
     // 通知先行处理，保证同一批里的 notifications/cancelled 能中止请求。
-    messages.filter(function (message) { return !isRequest(message); }).forEach(function (message) {
+    parsed.messages.filter(function (message) { return !isRequest(message); }).forEach(function (message) {
       handle(message, context).catch(logFailure);
     });
 
@@ -199,32 +238,14 @@ function createHttpServer(options) {
       return;
     }
 
-    if (!useSse) {
-      const responses = [];
-      for (const message of requests) {
-        const response = await handle(message, context);
-        if (response) responses.push(response);
-      }
-      if (!responses.length) {
-        res.writeHead(202, responseHeaders);
-        res.end();
-        return;
-      }
-      return sendJson(res, 200, parsed.batch ? responses : responses[0], responseHeaders);
-    }
+    if (useSse) return respondSse(res, session, requests, context, responseHeaders);
 
-    beginStream(res, responseHeaders);
-    const heartbeat = startHeartbeat(res, function () { store.touch(session); }, heartbeatMs);
-
-    try {
-      for (const message of requests) {
-        const response = await handle(message, context);
-        if (response) sendEvent(res, response);
-      }
-    } finally {
-      stopHeartbeat(heartbeat);
-      if (!res.writableEnded) res.end();
+    const responses = [];
+    for (const message of requests) {
+      const response = await handle(message, context);
+      if (response) responses.push(response);
     }
+    respondJson(res, responses, parsed.batch, responseHeaders);
   }
 
   function streamableGet(req, res) {
@@ -279,19 +300,8 @@ function createHttpServer(options) {
     }
     store.touch(session);
 
-    let raw;
-    try {
-      raw = await readBody(req);
-    } catch (error) {
-      return sendJson(res, error.status || 400, { error: error.message || '无法读取请求体' });
-    }
-
-    let parsed;
-    try {
-      parsed = parseMessages(raw);
-    } catch (error) {
-      return sendRpcError(res, error.status || 400, error.rpc || -32600, error.message);
-    }
+    const parsed = await readRpcMessages(req, res);
+    if (!parsed) return;
 
     res.writeHead(202);
     res.end('Accepted');
@@ -349,7 +359,7 @@ function createHttpServer(options) {
     }
 
     if (pathname === '/mcp') {
-      if (req.method === 'POST') return streamablePost(req, res, url);
+      if (req.method === 'POST') return streamablePost(req, res);
       if (req.method === 'GET') return streamableGet(req, res);
       if (req.method === 'DELETE') return streamableDelete(req, res);
       res.setHeader('Allow', 'GET, POST, DELETE');

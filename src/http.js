@@ -116,4 +116,27 @@ function isLoginHtml(html) {
   return /<title[^>]*>\s*(?:统一身份认证|登录)\s*<\/title>/i.test(html);
 }
 
-module.exports = { HttpClient, isLoginHtml, CUCError, CODES };
+// 失败返回 undefined（JSON.parse 不会返回 undefined），供需要忽略解析错误的探测路径使用。
+function tryParseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    return undefined;
+  }
+}
+
+function parseJsonBody(text, options) {
+  const opts = options || {};
+  const label = opts.label || '接口';
+  const trimmed = String(text === undefined || text === null ? '' : text).trim();
+  if (!trimmed) {
+    throw new CUCError(CODES.UPSTREAM_ERROR, opts.emptyMessage || (label + '返回了空响应'));
+  }
+  const json = tryParseJson(trimmed);
+  if (json === undefined) {
+    throw new CUCError(CODES.UPSTREAM_ERROR, opts.invalidMessage || (label + '返回了无法解析的数据'));
+  }
+  return json;
+}
+
+module.exports = { HttpClient, isLoginHtml, tryParseJson, parseJsonBody, CUCError, CODES };

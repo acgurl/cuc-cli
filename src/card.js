@@ -1,6 +1,6 @@
 'use strict';
 
-const { HttpClient, isLoginHtml } = require('./http');
+const { HttpClient, isLoginHtml, parseJsonBody } = require('./http');
 const { CUCError, CODES, authRequired } = require('./errors');
 const { serviceLogin, SSO_EXPIRED_MESSAGE } = require('./auth/refresh');
 const { sealIdserial, unwrapCardEnvelope } = require('./crypto');
@@ -95,6 +95,33 @@ function isCardLoginHtml(html) {
   return /统一身份认证|用户登录|登录/.test(title);
 }
 
+function openidQuery(collected, separator) {
+  return collected.openid ? separator + 'openid=' + encodeURIComponent(collected.openid) : '';
+}
+
+// 依次尝试能同时带出 openid、idserial 与公钥的页面，取到完整上下文即停。
+const BOOTSTRAP_PATHS = [
+  function () { return '/casClient/login'; },
+  function () { return '/ykt/myaccount?code=5'; },
+  function (collected) { return '/home/openHomePage' + openidQuery(collected, '?'); },
+  function (collected) { return '/ykt/query?code=5' + openidQuery(collected, '&'); }
+];
+
+function contextComplete(collected) {
+  return !!(collected.openid && collected.idserial && collected.publicKey);
+}
+
+function contextMissing(lastError, collected) {
+  if (lastError && lastError.code === CODES.AUTH_REQUIRED) return lastError;
+  return new CUCError(CODES.CONTEXT_MISSING, '未能从校园卡后台获取会话信息，请重新登录', {
+    context: {
+      openid: !!collected.openid,
+      idserial: !!collected.idserial,
+      publicKey: !!collected.publicKey
+    }
+  });
+}
+
 class CardClient {
   constructor(jar, options) {
     const opts = options || {};
@@ -176,23 +203,9 @@ class CardClient {
     const collected = { openid: null, idserial: null, publicKey: null, typeOptions: {} };
     let lastError = null;
 
-    function complete() {
-      return !!(collected.openid && collected.idserial && collected.publicKey);
-    }
-
-    for (let i = 0; i < 4; i++) {
-      if (complete()) break;
+    for (let i = 0; i < BOOTSTRAP_PATHS.length && !contextComplete(collected); i++) {
       try {
-        let page;
-        if (i === 0) {
-          page = await this.fetchPage('/casClient/login');
-        } else if (i === 1) {
-          page = await this.fetchPage('/ykt/myaccount?code=5');
-        } else if (i === 2) {
-          page = await this.fetchPage('/home/openHomePage' + (collected.openid ? '?openid=' + encodeURIComponent(collected.openid) : ''));
-        } else {
-          page = await this.fetchPage('/ykt/query?code=5' + (collected.openid ? '&openid=' + encodeURIComponent(collected.openid) : ''));
-        }
+        const page = await this.fetchPage(BOOTSTRAP_PATHS[i](collected));
         this.absorb(collected, page);
       } catch (error) {
         if (error && error.code === CODES.AUTH_REQUIRED) throw error;
@@ -200,37 +213,34 @@ class CardClient {
       }
     }
 
-    if (!collected.publicKey) {
-      try {
-        const page = await this.fetchPublicPage('/index');
-        collected.publicKey = extractPublicKey(page.html);
-      } catch (error) {
-        if (!lastError) lastError = error;
-      }
-    }
+    lastError = await this.recoverPublicKey(collected, lastError);
+    await this.recoverTypeOptions(collected);
 
-    if (complete() && !Object.keys(collected.typeOptions || {}).length) {
-      try {
-        const page = await this.fetchPage('/ykt/query?code=5&openid=' + encodeURIComponent(collected.openid));
-        collected.typeOptions = extractTypeOptions(page.html);
-      } catch (error) {
-        // 类型枚举拿不到时使用内置回退值
-      }
-    }
-
-    if (!complete()) {
-      if (lastError && lastError.code === CODES.AUTH_REQUIRED) throw lastError;
-      throw new CUCError(CODES.CONTEXT_MISSING, '未能从校园卡后台获取会话信息，请重新登录', {
-        context: {
-          openid: !!collected.openid,
-          idserial: !!collected.idserial,
-          publicKey: !!collected.publicKey
-        }
-      });
-    }
+    if (!contextComplete(collected)) throw contextMissing(lastError, collected);
 
     this.context = collected;
     return this.context;
+  }
+
+  async recoverPublicKey(collected, lastError) {
+    if (collected.publicKey) return lastError;
+    try {
+      const page = await this.fetchPublicPage('/index');
+      collected.publicKey = extractPublicKey(page.html);
+    } catch (error) {
+      return lastError || error;
+    }
+    return lastError;
+  }
+
+  async recoverTypeOptions(collected) {
+    if (!contextComplete(collected) || Object.keys(collected.typeOptions).length) return;
+    try {
+      const page = await this.fetchPage('/ykt/query?code=5&openid=' + encodeURIComponent(collected.openid));
+      collected.typeOptions = extractTypeOptions(page.html);
+    } catch (error) {
+      // 类型枚举拿不到时使用内置回退值
+    }
   }
 
   async unwrap(json) {
@@ -263,8 +273,8 @@ class CardClient {
       return this.postJson(path, body, { relogin: true });
     }
     const text = await response.text();
-    if (!text || !text.trim()) throw new CUCError(CODES.UPSTREAM_ERROR, '校园卡接口返回空响应');
-    if (text.trim().charAt(0) === '<') {
+    const trimmed = text.trim();
+    if (trimmed.charAt(0) === '<') {
       if (isCardLoginHtml(text)) {
         this.context = null;
         if (opts.relogin) throw authRequired(response.url, SSO_EXPIRED_MESSAGE);
@@ -273,12 +283,7 @@ class CardClient {
       }
       throw new CUCError(CODES.UPSTREAM_ERROR, '校园卡接口返回了 HTML 页面');
     }
-    let json;
-    try {
-      json = JSON.parse(text);
-    } catch (error) {
-      throw new CUCError(CODES.UPSTREAM_ERROR, '校园卡接口返回了无法解析的数据');
-    }
+    let json = parseJsonBody(text, { label: '校园卡接口', emptyMessage: '校园卡接口返回空响应' });
     json = await this.unwrap(json);
     if (!json || !json.success) {
       throw new CUCError(CODES.UPSTREAM_ERROR, (json && json.message) || '校园卡接口返回失败');

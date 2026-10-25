@@ -8,7 +8,7 @@ const { handleCard } = require('./commands/card');
 const { handleActivity } = require('./commands/activity');
 const { handleMessage } = require('./commands/message');
 const { handleVisitor } = require('./commands/visitor');
-const { handleLms } = require('./commands/lms');
+const { handleLms, LMS_USAGE } = require('./commands/lms');
 const { BOOLEAN_FLAGS } = require('./flags');
 
 
@@ -104,14 +104,7 @@ function helpText() {
     '  cuc visitor info               邀请权限、车辆与名额限制',
     '',
     '畅课（courses.cuc.edu.cn）',
-    '  cuc lms courses [--term CODE] [--page N] [--size N]',
-    '  cuc lms todo [--course ID|关键词]',
-    '  cuc lms notices [--course ID|关键词] [--size N]',
-    '  cuc lms notice COURSE BULLETIN_ID',
-    '  cuc lms scores [--course ID|关键词]',
-    '  cuc lms exams [--course ID|关键词] [--all]',
-    '  cuc lms course ID|关键词 [--size N]',
-    '  cuc lms public [--search TEXT] [--page N] [--size N]',
+    ...LMS_USAGE,
     '',
     '通用选项',
     '  --json                         输出原始 JSON',

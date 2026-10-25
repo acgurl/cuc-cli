@@ -119,6 +119,11 @@ function printWarning(text) {
   process.stderr.write(yellow('警告：' + text) + '\n');
 }
 
+function printWarnings(messages) {
+  const list = messages || [];
+  for (let i = 0; i < list.length; i++) printWarning(list[i]);
+}
+
 function printStatus(text) {
   process.stderr.write(dim(text) + '\n');
 }
@@ -154,6 +159,7 @@ module.exports = {
   printKeyValues,
   printSection,
   printWarning,
+  printWarnings,
   printStatus,
   printError,
   printSuccess,

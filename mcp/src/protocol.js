@@ -2,6 +2,8 @@
 
 const LATEST_PROTOCOL_VERSION = '2025-06-18';
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+// 2024-11-05 属于旧版 HTTP+SSE 传输，Streamable HTTP 从 2025-03-26 起才支持。
+const STREAMABLE_HTTP_VERSIONS = ['2025-06-18', '2025-03-26'];
 
 function rpcError(code, message) {
   const error = new Error(message);
@@ -100,5 +102,6 @@ module.exports = {
   rpcError,
   negotiateProtocolVersion,
   LATEST_PROTOCOL_VERSION,
-  SUPPORTED_PROTOCOL_VERSIONS
+  SUPPORTED_PROTOCOL_VERSIONS,
+  STREAMABLE_HTTP_VERSIONS
 };

@@ -1,6 +1,6 @@
 'use strict';
 
-const { HttpClient } = require('./http');
+const { HttpClient, parseJsonBody } = require('./http');
 const { CUCError, CODES, authRequired, upstreamMessage } = require('./errors');
 const { SSO } = require('./auth/cas');
 const { buildQuery } = require('./util');
@@ -149,12 +149,12 @@ class AppsPortalClient {
       headers: { Authorization: 'JWT ' + access },
       label: this.label
     });
-    let json;
-    try {
-      json = JSON.parse(await response.text());
-    } catch (error) {
-      throw new CUCError(CODES.UPSTREAM_ERROR, this.label + '返回了非 JSON 响应');
-    }
+    const notJson = this.label + '返回了非 JSON 响应';
+    const json = parseJsonBody(await response.text(), {
+      label: this.label,
+      emptyMessage: notJson,
+      invalidMessage: notJson
+    });
     return { json: json, status: response.status };
   }
 

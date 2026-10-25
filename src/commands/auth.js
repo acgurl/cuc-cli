@@ -61,10 +61,6 @@ async function prepareLoginSession(result) {
   return tokens ? { activity: tokens } : null;
 }
 
-function printWarnings(warnings) {
-  for (let i = 0; i < warnings.length; i++) Out.printWarning(warnings[i]);
-}
-
 async function handleLogin(flags) {
   const config = loadConfig();
   if (flags.web) {
@@ -78,7 +74,7 @@ async function handleLogin(flags) {
       username: config.username || null,
       tokens: tokens
     });
-    printWarnings(result.warnings || []);
+    Out.printWarnings(result.warnings || []);
     Out.printSuccess('登录成功（网页登录），会话已保存到 ' + sessionPath());
     if (result.kept) Out.printStatus('按要求保留浏览器窗口');
     return;
@@ -111,13 +107,90 @@ async function handleLogin(flags) {
     username: username,
     tokens: tokens
   });
-  printWarnings(result.warnings);
+  Out.printWarnings(result.warnings);
   Out.printSuccess('登录成功（密码登录），会话已保存到 ' + sessionPath());
 }
 
 function handleLogout() {
   const removed = clearSession();
   Out.printSuccess(removed ? '本地会话已清除' : '当前没有保存的会话');
+}
+
+const STATUS_SITES = [
+  ['timetable', '课表站点'],
+  ['card', '校园卡站点'],
+  ['lms', '畅课平台'],
+  ['activity', '活动平台'],
+  ['message', '消息中心'],
+  ['visitor', '访客门户']
+];
+
+function anySiteUp(result) {
+  return STATUS_SITES.some(function (site) { return result[site[0]]; });
+}
+
+function sessionTitle(result) {
+  const up = anySiteUp(result);
+  if (result.sso) return up ? '会话有效' : '统一认证有效，站点会话不可用';
+  if (up) return '统一认证已过期（站点缓存仍部分可用）';
+  return '会话已过期';
+}
+
+async function sessionProfile(result) {
+  if (!result.timetable) return null;
+  try {
+    return await new TimetableClient(result.jar).profile();
+  } catch (error) {
+    return null;
+  }
+}
+
+function statusPayload(session, result, profile) {
+  return {
+    loggedIn: true,
+    valid: result.sso || anySiteUp(result),
+    sso: result.sso,
+    source: session.source,
+    username: session.username,
+    updatedAt: session.updatedAt,
+    timetable: result.timetable,
+    card: result.card,
+    lms: result.lms,
+    activity: result.activity,
+    activityUser: result.activityUser,
+    message: result.message,
+    messageUser: result.messageUser,
+    visitor: result.visitor,
+    visitorInfo: result.visitorInfo,
+    profile: profile,
+    errors: result.errors
+  };
+}
+
+function printSession(result, session, profile) {
+  const pairs = [
+    ['来源', session.source === 'web' ? '网页登录' : '密码登录'],
+    ['保存时间', session.updatedAt || '未知'],
+    ['统一认证', result.sso ? Out.green('可用') : Out.red('不可用')]
+  ];
+  STATUS_SITES.forEach(function (site) {
+    pairs.push([site[1], result[site[0]] ? Out.green('可用') : Out.red('不可用')]);
+  });
+  Out.printKeyValues(pairs);
+  if (profile) {
+    const who = [profile.name, profile.studentId, profile.college].filter(Boolean).join(' · ');
+    if (who) Out.printKeyValues([['身份', who]]);
+  }
+}
+
+function printSessionErrors(result) {
+  const printed = new Set();
+  STATUS_SITES.forEach(function (site) {
+    const message = result.errors[site[0]];
+    if (!message || printed.has(message)) return;
+    printed.add(message);
+    Out.printWarning(message);
+  });
 }
 
 async function handleStatus(flags) {
@@ -135,75 +208,22 @@ async function handleStatus(flags) {
   Out.printStatus('正在检查会话…');
   const result = await inspectSession(session);
   const refreshed = persistRefreshed(session, result.jar, result.tokens);
-  const sitesUp = result.timetable || result.card || result.lms || result.activity || result.message || result.visitor;
-  const valid = result.sso || sitesUp;
-
-  let title;
-  if (result.sso) title = sitesUp ? '会话有效' : '统一认证有效，站点会话不可用';
-  else if (sitesUp) title = '统一认证已过期（站点缓存仍部分可用）';
-  else title = '会话已过期';
-
-  let profile = null;
-  if (result.timetable) {
-    try {
-      profile = await new TimetableClient(result.jar).profile();
-    } catch (error) {
-      profile = null;
-    }
-  }
+  const profile = await sessionProfile(result);
 
   if (flags.json) {
-    Out.printJson({
-      loggedIn: true,
-      valid: valid,
-      sso: result.sso,
-      source: session.source,
-      username: session.username,
-      updatedAt: session.updatedAt,
-      timetable: result.timetable,
-      card: result.card,
-      lms: result.lms,
-      activity: result.activity,
-      activityUser: result.activityUser,
-      message: result.message,
-      messageUser: result.messageUser,
-      visitor: result.visitor,
-      visitorInfo: result.visitorInfo,
-      profile: profile,
-      errors: result.errors
-    });
+    Out.printJson(statusPayload(session, result, profile));
     return;
   }
 
-  Out.printTitle(title);
-  Out.printKeyValues([
-    ['来源', session.source === 'web' ? '网页登录' : '密码登录'],
-    ['保存时间', session.updatedAt || '未知'],
-    ['统一认证', result.sso ? Out.green('可用') : Out.red('不可用')],
-    ['课表站点', result.timetable ? Out.green('可用') : Out.red('不可用')],
-    ['校园卡站点', result.card ? Out.green('可用') : Out.red('不可用')],
-    ['畅课平台', result.lms ? Out.green('可用') : Out.red('不可用')],
-    ['活动平台', result.activity ? Out.green('可用') : Out.red('不可用')],
-    ['消息中心', result.message ? Out.green('可用') : Out.red('不可用')],
-    ['访客门户', result.visitor ? Out.green('可用') : Out.red('不可用')]
-  ]);
-  if (profile) {
-    const who = [profile.name, profile.studentId, profile.college].filter(Boolean).join(' · ');
-    if (who) Out.printKeyValues([['身份', who]]);
-  }
+  Out.printTitle(sessionTitle(result));
+  printSession(result, session, profile);
   if (refreshed) Out.printStatus('已刷新并保存会话');
   if (!result.sso) {
     Out.printStatus('运行 cuc login 或 cuc login --web 重新登录');
-  } else if (!sitesUp) {
+  } else if (!anySiteUp(result)) {
     Out.printStatus('统一认证仍然有效，站点会话会在下次调用时自动重建');
   }
-  const printed = new Set();
-  ['timetable', 'card', 'lms', 'activity', 'message', 'visitor'].forEach(function (site) {
-    const message = result.errors[site];
-    if (!message || printed.has(message)) return;
-    printed.add(message);
-    Out.printWarning(message);
-  });
+  printSessionErrors(result);
 }
 
 module.exports = { handleLogin, handleLogout, handleStatus };

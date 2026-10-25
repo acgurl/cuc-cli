@@ -1,6 +1,6 @@
 'use strict';
 
-const { HttpClient, isLoginHtml } = require('./http');
+const { HttpClient, isLoginHtml, tryParseJson, parseJsonBody } = require('./http');
 const { CUCError, CODES, authRequired } = require('./errors');
 const { isSsoUrl, decodeHtmlEntities, stripTags } = require('./util');
 
@@ -20,6 +20,10 @@ function plainText(value) {
   return lines.filter(function (line, index) {
     return line || (index > 0 && lines[index - 1]);
   }).join('\n').trim();
+}
+
+function coursePath(id, suffix) {
+  return '/api/courses/' + encodeURIComponent(id) + (suffix || '');
 }
 
 function numberOrNull(value) {
@@ -263,22 +267,11 @@ class LmsClient {
       throw authRequired(response.url || LOGIN_URL, LOGIN_MESSAGE);
     }
     if (response.status < 200 || response.status >= 300) {
-      let message = '';
-      try {
-        message = errorMessage(JSON.parse(text));
-      } catch (error) {
-        message = '';
-      }
+      const failure = tryParseJson(text);
+      const message = failure === undefined ? '' : errorMessage(failure);
       throw new CUCError(CODES.UPSTREAM_ERROR, message || ('畅课接口返回 HTTP ' + response.status));
     }
-    const trimmed = text.trim();
-    if (!trimmed) throw new CUCError(CODES.UPSTREAM_ERROR, '畅课接口返回了空响应');
-    let json;
-    try {
-      json = JSON.parse(trimmed);
-    } catch (error) {
-      throw new CUCError(CODES.UPSTREAM_ERROR, '畅课接口返回了无法解析的数据');
-    }
+    const json = parseJsonBody(text, { label: '畅课接口' });
     const message = errorMessage(json);
     if (message) throw new CUCError(CODES.UPSTREAM_ERROR, message);
     return json;
@@ -348,12 +341,12 @@ class LmsClient {
   }
 
   async course(id) {
-    const json = await this.request('/api/courses/' + encodeURIComponent(id), { label: '课程详情' });
+    const json = await this.request(coursePath(id), { label: '课程详情' });
     return normalizeCourse(json);
   }
 
   async modules(courseId) {
-    const json = await this.request('/api/courses/' + encodeURIComponent(courseId) + '/modules', { label: '课程章节' });
+    const json = await this.request(coursePath(courseId, '/modules'), { label: '课程章节' });
     return (json.modules || []).map(function (item) {
       return {
         id: item.id,
@@ -373,13 +366,13 @@ class LmsClient {
   }
 
   async bulletins(courseId) {
-    const json = await this.request('/api/courses/' + encodeURIComponent(courseId) + '/bulletins', { label: '课程公告' });
+    const json = await this.request(coursePath(courseId, '/bulletins'), { label: '课程公告' });
     return (json.bulletins || []).map(normalizeBulletin);
   }
 
   async bulletin(courseId, bulletinId) {
     const json = await this.request(
-      '/api/courses/' + encodeURIComponent(courseId) + '/bulletins/' + encodeURIComponent(bulletinId),
+      coursePath(courseId, '/bulletins/' + encodeURIComponent(bulletinId)),
       { label: '公告详情' }
     );
     return normalizeBulletin(json);
@@ -388,12 +381,12 @@ class LmsClient {
   async activities(courseId, options) {
     const opts = options || {};
     const query = '?page=' + (opts.page || 1) + '&page_size=' + (opts.size || 100);
-    const json = await this.request('/api/courses/' + encodeURIComponent(courseId) + '/activities' + query, { label: '课程活动' });
+    const json = await this.request(coursePath(courseId, '/activities' + query), { label: '课程活动' });
     return (json.activities || []).map(normalizeActivity);
   }
 
   async exams(courseId) {
-    const json = await this.request('/api/courses/' + encodeURIComponent(courseId) + '/exams', { label: '课程考试' });
+    const json = await this.request(coursePath(courseId, '/exams'), { label: '课程考试' });
     return (json.exams || []).map(normalizeExam);
   }
 
@@ -409,12 +402,12 @@ class LmsClient {
   }
 
   async scoreItems(courseId) {
-    const json = await this.request('/api/courses/' + encodeURIComponent(courseId) + '/score-items', { label: '成绩项' });
+    const json = await this.request(coursePath(courseId, '/score-items'), { label: '成绩项' });
     return (json.items || []).map(normalizeScoreItem);
   }
 
   async scoreGroups(courseId) {
-    const json = await this.request('/api/courses/' + encodeURIComponent(courseId) + '/student/score-item-groups', { label: '成绩分组' });
+    const json = await this.request(coursePath(courseId, '/student/score-item-groups'), { label: '成绩分组' });
     return (json.items || []).map(normalizeScoreGroup);
   }
 

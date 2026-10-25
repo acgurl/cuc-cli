@@ -483,7 +483,7 @@ src/message.js          消息中心客户端（CAS 建立 i.cuc 会话）
 src/visitor.js          访客门户客户端（复用 apps JWT）
 src/lms.js              畅课客户端（courses.cuc.edu.cn）
 src/crypto.js           CAS / 校园卡加密
-src/normalize.js        归一化
+src/normalize/          按域归一化（课表/校园卡/活动/消息/访客）
 src/http.js             带 Cookie 的 HTTP 客户端
 src/cookies.js          CookieJar
 src/store.js            本地会话与配置

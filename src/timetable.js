@@ -1,6 +1,6 @@
 'use strict';
 
-const { HttpClient, isLoginHtml } = require('./http');
+const { HttpClient, isLoginHtml, tryParseJson, parseJsonBody } = require('./http');
 const { CUCError, CODES, authRequired } = require('./errors');
 const { serviceLogin, serviceTarget } = require('./auth/refresh');
 const Normalize = require('./normalize');
@@ -83,17 +83,11 @@ class TimetableClient {
     }
     const text = await response.text();
     const trimmed = text.trim();
-    if (!trimmed) throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口返回了空响应');
     if (trimmed.charAt(0) === '<') {
       if (isLoginHtml(trimmed)) throw authRequired(response.url || APP_URL);
       throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口返回了 HTML 页面');
     }
-    let json;
-    try {
-      json = JSON.parse(trimmed);
-    } catch (error) {
-      throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口返回了无法解析的数据');
-    }
+    const json = parseJsonBody(text, { label: '课表接口' });
     if (json && json.loginURL) throw authRequired(json.loginURL);
     if (!json || String(json.code) !== '0') {
       const ext = json && json.datas && json.datas[key] && json.datas[key].extParams;
@@ -159,12 +153,8 @@ class TimetableClient {
     const appId = extractAppId(html);
     if (!appId) return false;
     const response = await this.http.request(APP_CONFIG + 'wdkb-' + appId + '.do', { label: '课表应用配置' });
-    let config;
-    try {
-      config = JSON.parse(await response.text());
-    } catch (error) {
-      return false;
-    }
+    const config = tryParseJson(await response.text());
+    if (config === undefined) return false;
     const roles = config && config.HEADER && Array.isArray(config.HEADER.dropMenu) ? config.HEADER.dropMenu : [];
     const role = roles.filter(function (item) { return item.active; })[0] || roles[0];
     if (!role || !role.id) return false;
@@ -175,12 +165,8 @@ class TimetableClient {
       body: body,
       label: '课表应用角色'
     });
-    let result;
-    try {
-      result = JSON.parse(await selected.text());
-    } catch (error) {
-      return false;
-    }
+    const result = tryParseJson(await selected.text());
+    if (result === undefined) return false;
     if (selected.status !== 200 || !result || !result.success) return false;
     // 角色保存在换发的 _WEU cookie 里，不回写会话下次运行会重新 403。
     if (this.onJarChange) this.onJarChange();

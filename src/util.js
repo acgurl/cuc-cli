@@ -112,6 +112,21 @@ function htmlTitle(html) {
   return match ? decodeHtmlEntities(match[1]).replace(/\s+/g, ' ').trim() : '';
 }
 
+function htmlToText(html) {
+  if (!html) return null;
+  const text = decodeHtmlEntities(
+    String(html)
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:p|div|li|h[1-6]|tr|section|blockquote)>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+  )
+    .replace(/[ \t\u00a0]+/g, ' ')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+  return text || null;
+}
+
 function isDateString(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
   const parts = value.split('-').map(Number);
@@ -189,6 +204,19 @@ async function collectPages(fetchPage, options) {
   return { total: total || items.length, pages: pages, items: items };
 }
 
+async function findInPages(fetchPage, predicate, options) {
+  const opts = options || {};
+  const maxPages = opts.maxPages || 100;
+  for (let page = 1; page <= maxPages; page++) {
+    const batch = await fetchPage(page);
+    const items = Array.isArray(batch.items) ? batch.items : [];
+    const found = items.find(predicate);
+    if (found) return found;
+    if (!items.length || batch.last) break;
+  }
+  return null;
+}
+
 module.exports = {
   WEEKDAY_NAMES,
   pad2,
@@ -207,6 +235,7 @@ module.exports = {
   decodeHtmlEntities,
   stripTags,
   htmlTitle,
+  htmlToText,
   isDateString,
   isSsoUrl,
   sleep,
@@ -214,5 +243,6 @@ module.exports = {
   formatWeekList,
   compact,
   buildQuery,
-  collectPages
+  collectPages,
+  findInPages
 };

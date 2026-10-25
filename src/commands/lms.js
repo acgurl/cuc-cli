@@ -30,20 +30,22 @@ const TIME_FORMAT = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23'
 });
 
+const LMS_USAGE = [
+  '  cuc lms courses [--term CODE] [--page N] [--size N]',
+  '  cuc lms todo [--course ID|关键词]',
+  '  cuc lms notices [--course ID|关键词] [--size N]',
+  '  cuc lms notice COURSE BULLETIN_ID',
+  '  cuc lms scores [--course ID|关键词]',
+  '  cuc lms exams [--course ID|关键词] [--all]',
+  '  cuc lms course ID|关键词 [--size N]',
+  '  cuc lms public [--search TEXT] [--page N] [--size N]'
+];
+
 function lmsHelpText() {
-  return [
-    '畅课命令（courses.cuc.edu.cn）：',
-    '  cuc lms courses [--term CODE] [--page N] [--size N]',
-    '  cuc lms todo [--course ID|关键词]',
-    '  cuc lms notices [--course ID|关键词] [--size N]',
-    '  cuc lms notice COURSE BULLETIN_ID',
-    '  cuc lms scores [--course ID|关键词]',
-    '  cuc lms exams [--course ID|关键词] [--all]',
-    '  cuc lms course ID|关键词 [--size N]',
-    '  cuc lms public [--search TEXT] [--page N] [--size N]',
-    '',
-    '未登录时 public 只显示热门与最新公开课；--course 可传课程 ID 或名称关键词。'
-  ].join('\n') + '\n';
+  return ['畅课命令（courses.cuc.edu.cn）：']
+    .concat(LMS_USAGE)
+    .concat(['', '未登录时 public 只显示热门与最新公开课；--course 可传课程 ID 或名称关键词。'])
+    .join('\n') + '\n';
 }
 
 function formatWhen(value) {
@@ -111,6 +113,43 @@ function mapLimit(items, limit, fn) {
     }
   }
   return Promise.all(Array.from({ length: workers }, worker)).then(function () { return results; });
+}
+
+async function perCourse(courses, fetch) {
+  const failures = [];
+  const results = await mapLimit(courses, CONCURRENCY, async function (course) {
+    try {
+      return { course: course, value: await fetch(course) };
+    } catch (error) {
+      failures.push({ course: course, error: error });
+      return { course: course, value: null };
+    }
+  });
+  return { results: results, failures: failures };
+}
+
+function reportFailures(failures, label) {
+  Out.printWarnings(failures.map(function (failure) {
+    return failure.course.name + ' ' + label + '读取失败：' + failure.error.message;
+  }));
+}
+
+function withCourse(items, course) {
+  return items.map(function (item) {
+    return Object.assign({}, item, { courseId: course.id, courseName: course.name });
+  });
+}
+
+function flattenResults(results) {
+  return results.reduce(function (list, result) {
+    return list.concat(result.value || []);
+  }, []);
+}
+
+async function courseTargets(client, value) {
+  if (!value) return (await client.myCourses({ size: 100 })).courses;
+  const courseId = await resolveCourse(client, value);
+  return [await client.course(courseId)];
 }
 
 function clientFor(session) {
@@ -201,36 +240,19 @@ async function todoList(client, flags) {
 
 async function notices(client, flags) {
   const size = parseIntegerFlag(flags, 'size', 1, 100) || 20;
-  const warnings = [];
-  let courses;
-  if (flags.course) {
-    const courseId = await resolveCourse(client, flags.course);
-    const course = await client.course(courseId);
-    courses = [{ id: course.id, name: course.name }];
-  } else {
-    const data = await client.myCourses({ size: 100 });
-    courses = data.courses.map(function (course) { return { id: course.id, name: course.name }; });
-  }
+  const courses = await courseTargets(client, flags.course);
 
   if (courses.length > 1 && !flags.json) Out.printStatus('正在读取 ' + courses.length + ' 门课程的公告…');
-  const batches = await mapLimit(courses, CONCURRENCY, async function (course) {
-    try {
-      const items = await client.bulletins(course.id);
-      return items.map(function (item) {
-        return Object.assign({}, item, { courseId: course.id, courseName: course.name });
-      });
-    } catch (error) {
-      warnings.push(course.name + ' 公告读取失败：' + error.message);
-      return [];
-    }
+  const { results, failures } = await perCourse(courses, async function (course) {
+    return withCourse(await client.bulletins(course.id), course);
   });
 
-  const all = batches.reduce(function (list, batch) { return list.concat(batch); }, []);
+  const all = flattenResults(results);
   all.sort(function (a, b) {
     return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
   });
   const items = all.slice(0, size);
-  warnings.forEach(function (message) { Out.printWarning(message); });
+  reportFailures(failures, '公告');
 
   if (flags.json) return Out.printJson({ items: items, total: all.length });
   Out.printTitle('课程公告 · ' + items.length + ' 条');
@@ -260,69 +282,68 @@ async function noticeDetail(client, positionals, flags) {
   process.stdout.write('\n' + (item.content || '（无正文）') + '\n');
 }
 
-async function scores(client, flags) {
-  if (flags.course) {
-    const courseId = await resolveCourse(client, flags.course);
-    const course = await client.course(courseId);
-    const warnings = [];
-    const [score, groups, items, video] = await Promise.all([
-      client.score(courseId),
-      optional('成绩分组', client.scoreGroups(courseId), warnings),
-      optional('成绩项', client.scoreItems(courseId), warnings),
-      optional('视频进度', client.videoScore(courseId), warnings)
-    ]);
-    if (flags.json) {
-      return Out.printJson({
-        course: course,
-        score: score,
-        groups: groups || [],
-        items: items || [],
-        video: video
-      });
-    }
-    warnings.forEach(function (message) { Out.printWarning(message); });
-    Out.printTitle(course.name);
-    Out.printKeyValues([
-      ['学期', course.semester && (course.semester.name || course.semester.code) || '-'],
-      ['总分', score.totalScore === null ? '-' : String(score.totalScore)],
-      ['发布状态', score.published ? '已发布' : '未发布'],
-      ['视频进度', video && video.completeRate !== null ? percent(video.completeRate) : '-']
-    ]);
-    if (groups && groups.length) {
-      Out.printSection('成绩分组');
-      Out.printTable(
-        ['分组', '占比', '成绩项'],
-        groups.map(function (group) {
-          return [group.name, percent(group.percentage), String(group.items.length)];
-        }),
-        { aligns: ['left', 'right', 'right'] }
-      );
-    }
-    if (items && items.length) {
-      Out.printSection('成绩项');
-      Out.printTable(
-        ['名称', '占比', '已评分', '进行中'],
-        items.map(function (item) {
-          return [item.name, percent(item.percentage), item.scored ? '是' : '否', item.inProgress ? '是' : '否'];
-        }),
-        { aligns: ['left', 'right', 'left', 'left'] }
-      );
-    }
-    return;
-  }
-
-  const data = await client.myCourses({ size: 100 });
+async function courseScores(client, flags) {
+  const courseId = await resolveCourse(client, flags.course);
+  const course = await client.course(courseId);
   const warnings = [];
-  const rows = await mapLimit(data.courses, CONCURRENCY, async function (course) {
-    try {
-      const score = await client.score(course.id);
-      return { course: course, score: score };
-    } catch (error) {
-      warnings.push(course.name + ' 成绩读取失败：' + error.message);
-      return { course: course, score: null };
-    }
+  const [score, groups, items, video] = await Promise.all([
+    client.score(courseId),
+    optional('成绩分组', client.scoreGroups(courseId), warnings),
+    optional('成绩项', client.scoreItems(courseId), warnings),
+    optional('视频进度', client.videoScore(courseId), warnings)
+  ]);
+  if (flags.json) {
+    return Out.printJson({
+      course: course,
+      score: score,
+      groups: groups || [],
+      items: items || [],
+      video: video
+    });
+  }
+  Out.printWarnings(warnings);
+  printCourseScores(course, score, groups, items, video);
+}
+
+function printCourseScores(course, score, groups, items, video) {
+  Out.printTitle(course.name);
+  Out.printKeyValues([
+    ['学期', course.semester && (course.semester.name || course.semester.code) || '-'],
+    ['总分', score.totalScore === null ? '-' : String(score.totalScore)],
+    ['发布状态', score.published ? '已发布' : '未发布'],
+    ['视频进度', video && video.completeRate !== null ? percent(video.completeRate) : '-']
+  ]);
+  if (groups && groups.length) {
+    Out.printSection('成绩分组');
+    Out.printTable(
+      ['分组', '占比', '成绩项'],
+      groups.map(function (group) {
+        return [group.name, percent(group.percentage), String(group.items.length)];
+      }),
+      { aligns: ['left', 'right', 'right'] }
+    );
+  }
+  if (items && items.length) {
+    Out.printSection('成绩项');
+    Out.printTable(
+      ['名称', '占比', '已评分', '进行中'],
+      items.map(function (item) {
+        return [item.name, percent(item.percentage), item.scored ? '是' : '否', item.inProgress ? '是' : '否'];
+      }),
+      { aligns: ['left', 'right', 'left', 'left'] }
+    );
+  }
+}
+
+async function allScores(client, flags) {
+  const data = await client.myCourses({ size: 100 });
+  const { results, failures } = await perCourse(data.courses, function (course) {
+    return client.score(course.id);
   });
-  warnings.forEach(function (message) { Out.printWarning(message); });
+  reportFailures(failures, '成绩');
+  const rows = results.map(function (result) {
+    return { course: result.course, score: result.value };
+  });
   if (flags.json) {
     return Out.printJson({
       items: rows.map(function (row) {
@@ -333,50 +354,39 @@ async function scores(client, flags) {
   Out.printTitle('课程成绩 · ' + rows.length + ' 门');
   Out.printTable(
     ['ID', '课程', '总分', '发布', '学分', '学期'],
-    rows.map(function (row) {
-      return [
-        String(row.course.id),
-        row.course.name,
-        row.score && row.score.totalScore !== null ? String(row.score.totalScore) : '-',
-        row.score ? (row.score.published ? '已发布' : '未发布') : '-',
-        row.course.credit === null ? '-' : String(row.course.credit),
-        row.course.semester && row.course.semester.code ? row.course.semester.code : '-'
-      ];
-    }),
+    rows.map(scoreRow),
     { aligns: ['right', 'left', 'right', 'left', 'right', 'left'] }
   );
 }
 
-async function exams(client, flags) {
-  const warnings = [];
-  let courses;
-  if (flags.course) {
-    const courseId = await resolveCourse(client, flags.course);
-    const course = await client.course(courseId);
-    courses = [course];
-  } else {
-    const data = await client.myCourses({ size: 100 });
-    courses = data.courses;
-  }
+function scoreRow(row) {
+  return [
+    String(row.course.id),
+    row.course.name,
+    row.score && row.score.totalScore !== null ? String(row.score.totalScore) : '-',
+    row.score ? (row.score.published ? '已发布' : '未发布') : '-',
+    row.course.credit === null ? '-' : String(row.course.credit),
+    row.course.semester && row.course.semester.code ? row.course.semester.code : '-'
+  ];
+}
 
-  const batches = await mapLimit(courses, CONCURRENCY, async function (course) {
-    try {
-      const items = await client.exams(course.id);
-      return items.map(function (item) {
-        return Object.assign({}, item, { courseId: course.id, courseName: course.name });
-      });
-    } catch (error) {
-      warnings.push(course.name + ' 考试读取失败：' + error.message);
-      return [];
-    }
+async function scores(client, flags) {
+  if (flags.course) return courseScores(client, flags);
+  return allScores(client, flags);
+}
+
+async function exams(client, flags) {
+  const courses = await courseTargets(client, flags.course);
+  const { results, failures } = await perCourse(courses, async function (course) {
+    return withCourse(await client.exams(course.id), course);
   });
   const now = Date.now();
-  let all = batches.reduce(function (list, batch) { return list.concat(batch); }, []);
+  let all = flattenResults(results);
   if (!flags.all) all = all.filter(function (item) { return isActiveExam(item, now); });
   all.sort(function (a, b) {
     return String(a.startTime || '').localeCompare(String(b.startTime || ''));
   });
-  warnings.forEach(function (message) { Out.printWarning(message); });
+  reportFailures(failures, '考试');
 
   if (flags.json) return Out.printJson({ items: all, total: all.length });
   Out.printTitle('考试 · ' + all.length + ' 场');
@@ -388,11 +398,7 @@ async function exams(client, flags) {
   );
 }
 
-async function courseDetail(client, positionals, flags) {
-  const target = positionals[2] || flags.id;
-  if (!target) throw new CUCError(CODES.INVALID_PARAM, '用法：cuc lms course <课程ID|关键词>');
-  const courseId = await resolveCourse(client, target);
-  const size = parseIntegerFlag(flags, 'size', 1, 200) || 100;
+async function loadCourseDetail(client, courseId, size) {
   const warnings = [];
   const [detail, listed, modules, activities, bulletins, examsList, score, video] = await Promise.all([
     client.course(courseId),
@@ -405,22 +411,45 @@ async function courseDetail(client, positionals, flags) {
     optional('视频进度', client.videoScore(courseId), warnings)
   ]);
   const listedCourse = listed && listed.courses.find(function (item) { return item.id === courseId; });
-  const course = mergeCourse(detail, listedCourse);
-  const limitedActivities = (activities || []).slice(0, size);
+  return {
+    course: mergeCourse(detail, listedCourse),
+    modules: modules || [],
+    activities: (activities || []).slice(0, size),
+    bulletins: bulletins || [],
+    exams: examsList || [],
+    score: score,
+    video: video,
+    warnings: warnings
+  };
+}
+
+async function courseDetail(client, positionals, flags) {
+  const target = positionals[2] || flags.id;
+  if (!target) throw new CUCError(CODES.INVALID_PARAM, '用法：cuc lms course <课程ID|关键词>');
+  const courseId = await resolveCourse(client, target);
+  const size = parseIntegerFlag(flags, 'size', 1, 200) || 100;
+  const data = await loadCourseDetail(client, courseId, size);
 
   if (flags.json) {
     return Out.printJson({
-      course: course,
-      modules: modules || [],
-      activities: limitedActivities,
-      bulletins: bulletins || [],
-      exams: examsList || [],
-      score: score,
-      video: video
+      course: data.course,
+      modules: data.modules,
+      activities: data.activities,
+      bulletins: data.bulletins,
+      exams: data.exams,
+      score: data.score,
+      video: data.video
     });
   }
 
-  warnings.forEach(function (message) { Out.printWarning(message); });
+  Out.printWarnings(data.warnings);
+  printCourseDetail(data);
+}
+
+function printCourseDetail(data) {
+  const course = data.course;
+  const score = data.score;
+  const video = data.video;
   Out.printTitle(course.name);
   Out.printKeyValues([
     ['课程代码', course.code || '-'],
@@ -434,50 +463,72 @@ async function courseDetail(client, positionals, flags) {
     ['视频进度', video && video.completeRate !== null ? percent(video.completeRate) : '-']
   ]);
 
-  if (modules && modules.length) {
-    Out.printSection('章节');
-    Out.printTable(
-      ['序号', '章节', '小节'],
-      modules.map(function (module, index) {
-        return [String(index + 1), module.name, String(module.syllabuses.length)];
-      }),
-      { aligns: ['right', 'left', 'right'] }
-    );
-  }
+  if (data.modules.length) printModuleTable(data.modules);
+  if (data.activities.length) printActivityTable(data.activities);
+  if (data.bulletins.length) printBulletinTable(data.bulletins);
+  if (data.exams.length) printExamTable(data.exams);
+}
 
-  if (limitedActivities.length) {
-    Out.printSection('活动');
-    Out.printTable(
-      ['类型', '标题', '截止', '状态'],
-      limitedActivities.map(function (item) {
-        return [typeLabel(item.type), item.title, formatWhen(item.deadline), item.isClosed ? '已结束' : '进行中'];
-      })
-    );
-  }
+function printModuleTable(modules) {
+  Out.printSection('章节');
+  Out.printTable(
+    ['序号', '章节', '小节'],
+    modules.map(function (module, index) {
+      return [String(index + 1), module.name, String(module.syllabuses.length)];
+    }),
+    { aligns: ['right', 'left', 'right'] }
+  );
+}
 
-  if (bulletins && bulletins.length) {
-    Out.printSection('公告');
-    const latest = bulletins.slice().sort(function (a, b) {
-      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
-    }).slice(0, 5);
-    Out.printTable(
-      ['时间', '标题'],
-      latest.map(function (item) { return [formatWhen(item.createdAt || item.startTime), item.title]; })
-    );
-  }
+function printActivityTable(items) {
+  Out.printSection('活动');
+  Out.printTable(
+    ['类型', '标题', '截止', '状态'],
+    items.map(function (item) {
+      return [typeLabel(item.type), item.title, formatWhen(item.deadline), item.isClosed ? '已结束' : '进行中'];
+    })
+  );
+}
 
-  if (examsList && examsList.length) {
-    Out.printSection('考试');
-    const sorted = examsList.slice().sort(function (a, b) {
-      return String(a.startTime || '').localeCompare(String(b.startTime || ''));
-    });
-    Out.printTable(
-      ['开始', '结束', '考试', '状态'],
-      sorted.map(function (item) {
-        return [formatWhen(item.startTime), formatWhen(item.endTime), item.title, examStatus(item)];
-      })
-    );
-  }
+function printBulletinTable(bulletins) {
+  Out.printSection('公告');
+  const latest = bulletins.slice().sort(function (a, b) {
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  }).slice(0, 5);
+  Out.printTable(
+    ['时间', '标题'],
+    latest.map(function (item) { return [formatWhen(item.createdAt || item.startTime), item.title]; })
+  );
+}
+
+function printExamTable(examsList) {
+  Out.printSection('考试');
+  const sorted = examsList.slice().sort(function (a, b) {
+    return String(a.startTime || '').localeCompare(String(b.startTime || ''));
+  });
+  Out.printTable(
+    ['开始', '结束', '考试', '状态'],
+    sorted.map(function (item) {
+      return [formatWhen(item.startTime), formatWhen(item.endTime), item.title, examStatus(item)];
+    })
+  );
+}
+
+function publicCourseRow(course) {
+  return [
+    String(course.id),
+    course.name,
+    course.studentCount === null ? '-' : String(course.studentCount),
+    course.startDate || '-'
+  ];
+}
+
+function printPublicCourses(courses) {
+  Out.printTable(
+    ['ID', '课程', '学生数', '开课日期'],
+    courses.map(publicCourseRow),
+    { aligns: ['right', 'left', 'right', 'left'] }
+  );
 }
 
 async function publicCourses(flags) {
@@ -494,21 +545,9 @@ async function publicCourses(flags) {
     const data = await client.publicHighlights(12);
     if (flags.json) return Out.printJson({ authenticated: false, hot: data.hot, latest: data.latest });
     Out.printSection('热门公开课');
-    Out.printTable(
-      ['ID', '课程', '学生数', '开课日期'],
-      data.hot.map(function (course) {
-        return [String(course.id), course.name, course.studentCount === null ? '-' : String(course.studentCount), course.startDate || '-'];
-      }),
-      { aligns: ['right', 'left', 'right', 'left'] }
-    );
+    printPublicCourses(data.hot);
     Out.printSection('最新公开课');
-    Out.printTable(
-      ['ID', '课程', '学生数', '开课日期'],
-      data.latest.map(function (course) {
-        return [String(course.id), course.name, course.studentCount === null ? '-' : String(course.studentCount), course.startDate || '-'];
-      }),
-      { aligns: ['right', 'left', 'right', 'left'] }
-    );
+    printPublicCourses(data.latest);
     return;
   }
 
@@ -524,13 +563,7 @@ async function publicCourses(flags) {
     });
   }
   Out.printTitle('公开课 · ' + data.total + ' 门');
-  Out.printTable(
-    ['ID', '课程', '学生数', '开课日期'],
-    data.courses.map(function (course) {
-      return [String(course.id), course.name, course.studentCount === null ? '-' : String(course.studentCount), course.startDate || '-'];
-    }),
-    { aligns: ['right', 'left', 'right', 'left'] }
-  );
+  printPublicCourses(data.courses);
 }
 
 async function handleLms(positionals, flags) {
@@ -558,6 +591,7 @@ async function handleLms(positionals, flags) {
 module.exports = {
   handleLms,
   lmsHelpText,
+  LMS_USAGE,
   resolveCourse,
   formatWhen,
   examStatus,
