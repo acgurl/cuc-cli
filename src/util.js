@@ -152,6 +152,43 @@ function formatWeekList(weeks) {
   return ranges.join(',') + '周';
 }
 
+function compact(params) {
+  const output = {};
+  Object.keys(params || {}).forEach(function (key) {
+    const value = params[key];
+    if (value === undefined || value === null || value === '') return;
+    output[key] = value;
+  });
+  return output;
+}
+
+function buildQuery(params) {
+  const search = new URLSearchParams();
+  const values = compact(params);
+  Object.keys(values).forEach(function (key) {
+    search.set(key, String(values[key]));
+  });
+  const text = search.toString();
+  return text ? '?' + text : '';
+}
+
+async function collectPages(fetchPage, options) {
+  const opts = options || {};
+  const maxPages = opts.maxPages || 100;
+  const items = [];
+  let total = 0;
+  let pages = 0;
+  for (let page = 1; page <= maxPages; page++) {
+    const batch = await fetchPage(page);
+    const rows = Array.isArray(batch.items) ? batch.items : [];
+    total = Number(batch.total) || total;
+    pages++;
+    for (let i = 0; i < rows.length; i++) items.push(rows[i]);
+    if (!rows.length || items.length >= total) break;
+  }
+  return { total: total || items.length, pages: pages, items: items };
+}
+
 module.exports = {
   WEEKDAY_NAMES,
   pad2,
@@ -174,5 +211,8 @@ module.exports = {
   isSsoUrl,
   sleep,
   weekdayName,
-  formatWeekList
+  formatWeekList,
+  compact,
+  buildQuery,
+  collectPages
 };

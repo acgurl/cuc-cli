@@ -36,4 +36,23 @@ function networkError(error, label) {
   return new CUCError(CODES.UPSTREAM_ERROR, (label || '请求') + '失败：' + (error && error.message ? error.message : String(error)));
 }
 
-module.exports = { CUCError, CODES, authRequired, networkError };
+function upstreamMessage(message) {
+  if (!message) return '';
+  if (typeof message === 'string') return message;
+  if (message.detail) return String(message.detail);
+  try {
+    return JSON.stringify(message);
+  } catch (error) {
+    return String(message);
+  }
+}
+
+function exitCodeFor(error) {
+  if (!error) return 1;
+  if (error.code === CODES.AUTH_REQUIRED || error.code === CODES.AUTH_FAILED) return 2;
+  if (error.code === CODES.CANCELLED) return 130;
+  if (error.code === CODES.TIMEOUT || error.code === CODES.UPSTREAM_ERROR) return 3;
+  return 1;
+}
+
+module.exports = { CUCError, CODES, authRequired, networkError, upstreamMessage, exitCodeFor };

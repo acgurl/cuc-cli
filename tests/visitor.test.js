@@ -8,7 +8,8 @@ const {
   normalizeVisitorAppointment,
   normalizeVisitorInviteConfig
 } = require('../src/normalize');
-const { resolveVisitorStatus, isAuthError, STATUS_LABELS } = require('../src/visitor');
+const { isAuthError } = require('../src/apps-portal');
+const { resolveVisitorStatus, STATUS_LABELS } = require('../src/visitor');
 
 test('访客手机号与证件号脱敏：已脱敏保持原样', function () {
   assert.equal(maskPhone('13800000000'), '131****6789');

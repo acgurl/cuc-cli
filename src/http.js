@@ -1,7 +1,7 @@
 'use strict';
 
 const { CUCError, CODES, networkError } = require('./errors');
-const { htmlTitle, isSsoUrl } = require('./util');
+const { htmlTitle } = require('./util');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -116,11 +116,4 @@ function isLoginHtml(html) {
   return /<title[^>]*>\s*(?:统一身份认证|登录)\s*<\/title>/i.test(html);
 }
 
-function isAuthFailure(response, html) {
-  if (!response) return false;
-  if (response.status === 401 || response.status === 403) return true;
-  if (isSsoUrl(response.url)) return true;
-  return isLoginHtml(html || '');
-}
-
-module.exports = { HttpClient, isLoginHtml, isAuthFailure, CUCError, CODES };
+module.exports = { HttpClient, isLoginHtml, CUCError, CODES };

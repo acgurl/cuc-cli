@@ -4,6 +4,7 @@ const http = require('node:http');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
+const { HTTP_BLOCKED_FLAGS: BLOCKED_FLAGS, HTTP_BOOLEAN_FLAGS: BOOLEAN_FLAGS } = require('./flags');
 
 const CLI_BIN = path.join(__dirname, '..', 'bin', 'cuc.js');
 const DEFAULT_HOST = '127.0.0.1';
@@ -17,8 +18,6 @@ const ALLOWED_ROOTS = new Set([
 ]);
 
 // 交互式或改变身份的参数不允许从网络传入。
-const BLOCKED_FLAGS = new Set(['web', 'keep', 'user', 'password-stdin', 'help', 'version', 'no-color']);
-const BOOLEAN_FLAGS = new Set(['all']);
 const SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
 const FLAG_PATTERN = /^[a-z][a-z0-9-]*$/;
 

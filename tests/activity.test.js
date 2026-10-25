@@ -17,15 +17,10 @@ const {
   formatActivityTime,
   htmlToText
 } = require('../src/normalize');
-const {
-  decodeJwt,
-  tokenExpiresAt,
-  isTokenFresh,
-  buildQuery,
-  filterRegistrations,
-  resolveCalendarRange
-} = require('../src/activity');
-const { activitySlotText, calendarTimeText } = require('../src/cli');
+const { decodeJwt, tokenExpiresAt, isTokenFresh } = require('../src/apps-portal');
+const { buildQuery } = require('../src/util');
+const { filterRegistrations, resolveCalendarRange } = require('../src/activity');
+const { activitySlotText, calendarTimeText } = require('../src/commands/activity');
 const { CookieJar } = require('../src/cookies');
 const { saveSession, loadSession } = require('../src/store');
 

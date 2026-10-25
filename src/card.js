@@ -23,20 +23,16 @@ const TYPE_LABELS = {
   transfer: '转账流水'
 };
 
-function extractOpenid(url, html) {
-  try {
-    const fromUrl = new URL(url).searchParams.get('openid');
-    if (fromUrl) return fromUrl.trim();
-  } catch (error) {
-    // 忽略无法解析的 URL
-  }
+function extractParam(html, name, options) {
+  const opts = options || {};
+  const names = name + (opts.plural ? 's?' : '');
   const patterns = [
-    /<input[^>]*id=["']openid["'][^>]*value=["']([^"']+)["']/i,
-    /<input[^>]*value=["']([^"']+)["'][^>]*id=["']openid["']/i,
-    /<input[^>]*name=["']openid["'][^>]*value=["']([^"']+)["']/i,
-    /(?:[?&]|&amp;)openid=([^&#"'\s<>]+)/i,
-    /["']openid["']\s*[:=]\s*["']([^"']+)["']/i,
-    /\bopenid\s*[:=]\s*["']?([A-Za-z0-9._%~-]+)/i
+    new RegExp('<input[^>]*id=["\']' + names + '["\'][^>]*value=["\']([^"\']+)["\']', 'i'),
+    new RegExp('<input[^>]*value=["\']([^"\']+)["\'][^>]*id=["\']' + names + '["\']', 'i'),
+    new RegExp('<input[^>]*name=["\']' + names + '["\'][^>]*value=["\']([^"\']+)["\']', 'i'),
+    new RegExp('(?:[?&]|&amp;)' + names + '=([^&#"\'\\s<>]+)', 'i'),
+    new RegExp('["\']' + names + '["\']\\s*[:=]\\s*["\']([^"\']+)["\']', 'i'),
+    new RegExp('\\b' + names + '\\s*[:=]\\s*["\']?([A-Za-z0-9._%~-]+)', 'i')
   ];
   for (let i = 0; i < patterns.length; i++) {
     const match = patterns[i].exec(html || '');
@@ -51,27 +47,18 @@ function extractOpenid(url, html) {
   return null;
 }
 
-function extractIdserial(html) {
-  if (!html) return null;
-  const patterns = [
-    /<input[^>]*id=["']idserials?["'][^>]*value=["']([^"']+)["']/i,
-    /<input[^>]*value=["']([^"']+)["'][^>]*id=["']idserials?["']/i,
-    /<input[^>]*name=["']idserials?["'][^>]*value=["']([^"']+)["']/i,
-    /(?:[?&]|&amp;)idserials?=([^&#"'\s<>]+)/i,
-    /["']idserials?["']\s*[:=]\s*["']([^"']+)["']/i,
-    /\bidserials?\s*[:=]\s*["']?([A-Za-z0-9._%~-]+)/i
-  ];
-  for (let i = 0; i < patterns.length; i++) {
-    const match = patterns[i].exec(html);
-    if (match && match[1]) {
-      try {
-        return decodeURIComponent(match[1]).trim();
-      } catch (error) {
-        return match[1].trim();
-      }
-    }
+function extractOpenid(url, html) {
+  try {
+    const fromUrl = new URL(url).searchParams.get('openid');
+    if (fromUrl) return fromUrl.trim();
+  } catch (error) {
+    // 忽略无法解析的 URL
   }
-  return null;
+  return extractParam(html, 'openid');
+}
+
+function extractIdserial(html) {
+  return extractParam(html, 'idserial', { plural: true });
 }
 
 function extractPublicKey(text) {

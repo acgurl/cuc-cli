@@ -131,11 +131,6 @@ function printSuccess(text) {
   process.stderr.write(green(text) + '\n');
 }
 
-function money(value) {
-  const n = Number(value) || 0;
-  return n.toFixed(2);
-}
-
 function signedMoney(value) {
   const n = Number(value) || 0;
   const text = n.toFixed(2);
@@ -162,6 +157,5 @@ module.exports = {
   printStatus,
   printError,
   printSuccess,
-  money,
   signedMoney
 };

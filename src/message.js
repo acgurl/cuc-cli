@@ -1,9 +1,9 @@
 'use strict';
 
 const { HttpClient, isLoginHtml } = require('./http');
-const { CUCError, CODES, authRequired } = require('./errors');
+const { CUCError, CODES, authRequired, upstreamMessage } = require('./errors');
 const { SSO } = require('./auth/cas');
-const { isSsoUrl } = require('./util');
+const { isSsoUrl, compact, buildQuery, collectPages } = require('./util');
 const {
   normalizeMessageApp,
   normalizeMessage,
@@ -15,37 +15,6 @@ const GATE = BASE + '/inboxController?lastParam=' + encodeURIComponent(BASE + '/
 const LOGIN = SSO + '/authserver/login?service=' + encodeURIComponent(GATE);
 const MAX_PAGES = 100;
 const ALL_APP_ID = '-1';
-
-function messageText(message) {
-  if (!message) return '';
-  if (typeof message === 'string') return message;
-  if (message.detail) return String(message.detail);
-  try {
-    return JSON.stringify(message);
-  } catch (error) {
-    return String(message);
-  }
-}
-
-function compact(params) {
-  const output = {};
-  Object.keys(params || {}).forEach(function (key) {
-    const value = params[key];
-    if (value === undefined || value === null || value === '') return;
-    output[key] = value;
-  });
-  return output;
-}
-
-function buildQuery(params) {
-  const search = new URLSearchParams();
-  const values = compact(params);
-  Object.keys(values).forEach(function (key) {
-    search.set(key, String(values[key]));
-  });
-  const text = search.toString();
-  return text ? '?' + text : '';
-}
 
 function listParams(options) {
   const opts = options || {};
@@ -104,7 +73,7 @@ class MessageClient {
     if (result.unauthorized) return null;
     const json = result.json || {};
     if (json.code !== '0000') {
-      throw new CUCError(CODES.UPSTREAM_ERROR, messageText(json.msg) || ('消息中心返回错误码 ' + json.code));
+      throw new CUCError(CODES.UPSTREAM_ERROR, upstreamMessage(json.msg) || ('消息中心返回错误码 ' + json.code));
     }
     return json.data || {};
   }
@@ -150,7 +119,7 @@ class MessageClient {
     }
     const json = result.json || {};
     if (json.code !== '0000') {
-      throw new CUCError(CODES.UPSTREAM_ERROR, messageText(json.msg) || ('消息中心返回错误码 ' + json.code));
+      throw new CUCError(CODES.UPSTREAM_ERROR, upstreamMessage(json.msg) || ('消息中心返回错误码 ' + json.code));
     }
     return json.data;
   }
@@ -197,26 +166,19 @@ class MessageClient {
       };
     }
 
-    const items = [];
-    let total = 0;
-    let pages = 0;
     let unreadCount = 0;
-    for (let page = 1; page <= MAX_PAGES; page++) {
+    const collected = await collectPages(async (page) => {
       const data = await this.request('/user/msg', Object.assign({}, params, { current: page }));
-      const rows = Array.isArray(data.records) ? data.records : [];
-      total = Number(data.total) || total;
       unreadCount = Number(data.unreadCount) || unreadCount;
-      pages++;
-      for (let i = 0; i < rows.length; i++) items.push(normalizeMessage(rows[i]));
-      if (!rows.length || items.length >= total) break;
-    }
+      return { total: data.total, items: Array.isArray(data.records) ? data.records : [] };
+    }, { maxPages: MAX_PAGES });
     return {
       filter: opts.filter || 'all',
       appId: params.appId || null,
-      total: total || items.length,
-      fetchedPages: pages,
+      total: collected.total,
+      fetchedPages: collected.pages,
       unreadCount: unreadCount,
-      items: items
+      items: collected.items.map(normalizeMessage)
     };
   }
 
@@ -263,7 +225,6 @@ module.exports = {
   LOGIN,
   ALL_APP_ID,
   MessageClient,
-  buildQuery,
   listParams,
   findApp
 };

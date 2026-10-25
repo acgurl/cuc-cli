@@ -458,7 +458,7 @@ const MESSAGE_SEND_TYPE_LABELS = {
   '7': '微信服务号'
 };
 
-function messageText(value) {
+function messageHtmlText(value) {
   const text = htmlToText(value);
   return text ? text.replace(/\s+/g, ' ') : null;
 }
@@ -492,7 +492,7 @@ function normalizeMessageApp(row) {
     unread: numberOrNull(r.unReadMsgCount),
     unexpiredUnread: numberOrNull(r.unexpiredUnreadNum),
     latestTime: r.latestMsgSendDate || null,
-    latestContent: messageText(r.latestMsgContent),
+    latestContent: messageHtmlText(r.latestMsgContent),
     lastMessage: last ? {
       msgId: stringOrNull(last.msgId),
       subject: messageTitle(last.subject),

@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseArgs, formatMove, slotTime, slotPeriods, periodMap } = require('../src/cli');
+const { parseArgs } = require('../src/cli');
+const { formatMove, slotTime, slotPeriods, periodMap } = require('../src/commands/timetable');
 
 test('参数解析：位置参数、布尔开关、带值选项', function () {
   const parsed = parseArgs(['tt', 'week', '--week', '7', '--json', '--term=2026-2027-1', '--all']);

@@ -2,6 +2,8 @@
 
 const http = require('node:http');
 const crypto = require('node:crypto');
+const { SessionStore } = require('./session');
+const { beginStream, startHeartbeat, stopHeartbeat, sendEvent } = require('./sse');
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26'];
@@ -51,25 +53,6 @@ function sendRpcError(res, status, code, message, extraHeaders) {
 
 function isRequest(message) {
   return !!message && message.id !== undefined && message.id !== null;
-}
-
-function sseHead(res, extraHeaders) {
-  res.writeHead(200, Object.assign({
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no'
-  }, extraHeaders || {}));
-}
-
-function sendEvent(res, payload) {
-  if (res.writableEnded || res.destroyed) return;
-  res.write('event: message\ndata: ' + JSON.stringify(payload) + '\n\n');
-}
-
-function sendComment(res, text) {
-  if (res.writableEnded || res.destroyed) return;
-  res.write(': ' + text + '\n\n');
 }
 
 function readBody(req) {
@@ -151,37 +134,7 @@ function createHttpServer(options) {
   const sessionTtlMs = opts.sessionTtlMs || 30 * 60 * 1000;
   const logging = opts.log !== false;
 
-  const sessions = new Map();
-
-  function createSession(kind) {
-    const now = Date.now();
-    return {
-      id: crypto.randomUUID(),
-      kind: kind,
-      createdAt: now,
-      lastSeen: now,
-      controller: null,
-      controllers: new Set(),
-      res: null
-    };
-  }
-
-  function closeSession(session) {
-    if (session.controller) session.controller.abort();
-    for (const controller of session.controllers) controller.abort();
-    if (session.res && !session.res.destroyed) session.res.end();
-    sessions.delete(session.id);
-  }
-
-  const sweeper = setInterval(function () {
-    const now = Date.now();
-    for (const session of sessions.values()) {
-      // 旧版 SSE 会话与连接同生命周期，不按空闲时间清理。
-      if (session.kind === 'sse') continue;
-      if (now - session.lastSeen > sessionTtlMs) closeSession(session);
-    }
-  }, 60000);
-  if (typeof sweeper.unref === 'function') sweeper.unref();
+  const store = new SessionStore({ ttlMs: sessionTtlMs });
 
   function sessionFromHeader(req) {
     const value = req.headers['mcp-session-id'];
@@ -218,22 +171,21 @@ function createHttpServer(options) {
     let session;
 
     if (initialize) {
-      if (sessionId && sessions.has(sessionId)) {
-        session = sessions.get(sessionId);
+      if (sessionId && store.get(sessionId)) {
+        session = store.get(sessionId);
       } else {
-        session = createSession('streamable');
-        sessions.set(session.id, session);
+        session = store.add(store.create('streamable'));
       }
     } else {
       if (!sessionId) {
         return sendRpcError(res, 400, -32600, '缺少 Mcp-Session-Id 请求头');
       }
-      session = sessions.get(sessionId);
-      if (!session || session.kind !== 'streamable') {
+      session = store.getByKind(sessionId, 'streamable');
+      if (!session) {
         return sendRpcError(res, 404, -32600, '会话不存在或已过期');
       }
     }
-    session.lastSeen = Date.now();
+    store.touch(session);
 
     const responseHeaders = initialize ? { 'Mcp-Session-Id': session.id } : {};
     const accept = String(req.headers.accept || '');
@@ -276,13 +228,8 @@ function createHttpServer(options) {
       return sendJson(res, 200, parsed.batch ? responses : responses[0], responseHeaders);
     }
 
-    sseHead(res, responseHeaders);
-    sendComment(res, 'connected');
-    const heartbeat = setInterval(function () {
-      session.lastSeen = Date.now();
-      sendComment(res, 'ping');
-    }, heartbeatMs);
-    if (typeof heartbeat.unref === 'function') heartbeat.unref();
+    beginStream(res, responseHeaders);
+    const heartbeat = startHeartbeat(res, function () { store.touch(session); }, heartbeatMs);
 
     try {
       for (const message of requests) {
@@ -290,7 +237,7 @@ function createHttpServer(options) {
         if (response) sendEvent(res, response);
       }
     } finally {
-      clearInterval(heartbeat);
+      stopHeartbeat(heartbeat);
       if (!res.writableEnded) res.end();
     }
   }
@@ -302,60 +249,50 @@ function createHttpServer(options) {
     }
     const sessionId = sessionFromHeader(req);
     if (!sessionId) return sendRpcError(res, 400, -32600, '缺少 Mcp-Session-Id 请求头');
-    const session = sessions.get(sessionId);
-    if (!session || session.kind !== 'streamable') {
+    const session = store.getByKind(sessionId, 'streamable');
+    if (!session) {
       return sendRpcError(res, 404, -32600, '会话不存在或已过期');
     }
-    session.lastSeen = Date.now();
+    store.touch(session);
 
-    sseHead(res, { 'Mcp-Session-Id': session.id });
-    sendComment(res, 'connected');
-    const heartbeat = setInterval(function () {
-      session.lastSeen = Date.now();
-      sendComment(res, 'ping');
-    }, heartbeatMs);
-    if (typeof heartbeat.unref === 'function') heartbeat.unref();
-    res.on('close', function () { clearInterval(heartbeat); });
+    beginStream(res, { 'Mcp-Session-Id': session.id });
+    const heartbeat = startHeartbeat(res, function () { store.touch(session); }, heartbeatMs);
+    res.on('close', function () { stopHeartbeat(heartbeat); });
   }
 
   function streamableDelete(req, res) {
     const sessionId = sessionFromHeader(req);
     if (!sessionId) return sendRpcError(res, 400, -32600, '缺少 Mcp-Session-Id 请求头');
-    const session = sessions.get(sessionId);
+    const session = store.get(sessionId);
     if (!session) return sendRpcError(res, 404, -32600, '会话不存在或已过期');
-    closeSession(session);
+    store.close(session);
     res.writeHead(204).end();
   }
 
   function legacySse(req, res) {
-    const session = createSession('sse');
+    const session = store.add(store.create('sse'));
     session.res = res;
     session.controller = new AbortController();
-    sessions.set(session.id, session);
 
-    sseHead(res);
-    res.write('event: endpoint\ndata: /messages?sessionId=' + encodeURIComponent(session.id) + '\n\n');
-    sendComment(res, 'connected');
-    const heartbeat = setInterval(function () {
-      session.lastSeen = Date.now();
-      sendComment(res, 'ping');
-    }, heartbeatMs);
-    if (typeof heartbeat.unref === 'function') heartbeat.unref();
+    beginStream(res, null, function () {
+      res.write('event: endpoint\ndata: /messages?sessionId=' + encodeURIComponent(session.id) + '\n\n');
+    });
+    const heartbeat = startHeartbeat(res, function () { store.touch(session); }, heartbeatMs);
 
     req.on('close', function () {
-      clearInterval(heartbeat);
-      closeSession(session);
+      stopHeartbeat(heartbeat);
+      store.close(session);
     });
   }
 
   async function legacyPost(req, res, url) {
     const sessionId = String(url.searchParams.get('sessionId') || '').trim();
     if (!sessionId) return sendRpcError(res, 400, -32600, '缺少 sessionId 查询参数');
-    const session = sessions.get(sessionId);
+    const session = store.get(sessionId);
     if (!session || session.kind !== 'sse') {
       return sendRpcError(res, 404, -32600, '会话不存在或已关闭');
     }
-    session.lastSeen = Date.now();
+    store.touch(session);
 
     let raw;
     try {
@@ -405,7 +342,7 @@ function createHttpServer(options) {
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
     if (pathname === '/health') {
-      return sendJson(res, 200, { ok: true, sessions: sessions.size, uptime: process.uptime() });
+      return sendJson(res, 200, { ok: true, sessions: store.size, uptime: process.uptime() });
     }
     if (!isAuthorized(req, url, key)) {
       return sendJson(res, 401, { error: '未授权：缺少或错误的 API Key' });
@@ -476,11 +413,11 @@ function createHttpServer(options) {
   });
 
   server.closeAllSessions = function () {
-    for (const session of Array.from(sessions.values())) closeSession(session);
+    store.closeAll();
   };
   server.on('close', function () {
-    clearInterval(sweeper);
-    server.closeAllSessions();
+    store.stop();
+    store.closeAll();
   });
 
   return server;

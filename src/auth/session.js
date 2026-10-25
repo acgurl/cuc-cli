@@ -25,6 +25,25 @@ function jarSignature(jar) {
   }));
 }
 
+async function probe(result, key, fn) {
+  try {
+    result[key] = await fn();
+  } catch (error) {
+    result[key] = false;
+    result.errors[key] = error.message;
+  }
+}
+
+async function probeUser(result, flagKey, userKey, fn) {
+  try {
+    result[userKey] = await fn();
+    result[flagKey] = true;
+  } catch (error) {
+    result[flagKey] = false;
+    result.errors[flagKey] = error.message;
+  }
+}
+
 async function inspectSession(session) {
   const jar = CookieJar.fromJSON(session.jar.toJSON());
   const http = new HttpClient({ jar: jar });
@@ -42,56 +61,44 @@ async function inspectSession(session) {
     tokens: session.tokens || null
   };
 
-  try {
+  await probe(result, 'timetable', async function () {
     const page = await http.getPage(BKJW_APP, { label: '课表站点' });
-    result.timetable = !isSsoUrl(page.url) && !isLoginHtml(page.html);
-  } catch (error) {
-    result.errors.timetable = error.message;
-  }
+    return !isSsoUrl(page.url) && !isLoginHtml(page.html);
+  });
 
-  try {
+  await probe(result, 'card', async function () {
     const page = await http.getPage(PCARD_LOGIN, { label: '校园卡站点' });
-    result.card = !isSsoUrl(page.url) && !isLoginHtml(page.html);
-  } catch (error) {
-    result.errors.card = error.message;
-  }
+    return !isSsoUrl(page.url) && !isLoginHtml(page.html);
+  });
 
   let appTokens = session.tokens && session.tokens.activity ? session.tokens.activity : null;
-  try {
+
+  await probeUser(result, 'activity', 'activityUser', async function () {
     const client = new ActivityClient({
       jar: jar,
       tokens: appTokens,
       onTokens: function (tokens) { appTokens = tokens; }
     });
-    result.activityUser = await client.ping();
-    result.activity = true;
-  } catch (error) {
-    result.errors.activity = error.message;
-  }
+    return client.ping();
+  });
 
-  try {
+  await probeUser(result, 'visitor', 'visitorInfo', async function () {
     const client = new VisitorClient({
       jar: jar,
       tokens: appTokens,
       onTokens: function (tokens) { appTokens = tokens; }
     });
-    result.visitorInfo = await client.ping();
-    result.visitor = true;
-  } catch (error) {
-    result.errors.visitor = error.message;
-  }
+    return client.ping();
+  });
 
   if (appTokens) {
     result.tokens = Object.assign({}, session.tokens || {}, { activity: appTokens });
   }
 
-  try {
+  await probeUser(result, 'message', 'messageUser', async function () {
     const client = new MessageClient({ jar: jar });
-    result.messageUser = await client.ping();
-    result.message = true;
-  } catch (error) {
-    result.errors.message = error.message;
-  }
+    return client.ping();
+  });
 
   return result;
 }

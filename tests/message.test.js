@@ -7,7 +7,8 @@ const {
   normalizeMessage,
   normalizeMessageDetail
 } = require('../src/normalize');
-const { listParams, findApp, buildQuery } = require('../src/message');
+const { listParams, findApp } = require('../src/message');
+const { buildQuery } = require('../src/util');
 const { jarSignature } = require('../src/auth/session');
 const { CookieJar } = require('../src/cookies');
 

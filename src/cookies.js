@@ -132,7 +132,7 @@ class CookieJar {
   has(hostSuffix) {
     const suffix = String(hostSuffix || '').toLowerCase();
     return this.cookies.some(function (cookie) {
-      return cookie.domain === suffix || cookie.domain.endsWith('.' + suffix);
+      return domainMatch(cookie.domain, suffix, false);
     });
   }
 
@@ -143,7 +143,7 @@ class CookieJar {
     }
     const suffix = String(hostSuffix).toLowerCase();
     this.cookies = this.cookies.filter(function (cookie) {
-      return !(cookie.domain === suffix || cookie.domain.endsWith('.' + suffix));
+      return !domainMatch(cookie.domain, suffix, false);
     });
   }
 
