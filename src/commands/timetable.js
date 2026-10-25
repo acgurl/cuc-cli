@@ -5,7 +5,7 @@ const { CUCError, CODES } = require('../errors');
 const { requireSession } = require('../auth/session');
 const { TimetableClient } = require('../timetable');
 const { weekdayName, formatWeekList, isDateString } = require('../util');
-const { parseIntegerFlag } = require('./helpers');
+const { parseIntegerFlag, persistSession } = require('./helpers');
 
 function ttHelpText() {
   return [
@@ -67,7 +67,9 @@ async function handleTimetable(positionals, flags) {
     return;
   }
   const session = requireSession();
-  const client = new TimetableClient(session.jar);
+  const client = new TimetableClient(session.jar, {
+    onJarChange: function () { persistSession(session); }
+  });
 
   if (sub === 'current') {
     const info = await client.current();

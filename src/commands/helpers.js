@@ -40,4 +40,8 @@ function portalClientFor(Client, session) {
   });
 }
 
-module.exports = { parseIntegerFlag, pageSummary, portalClientFor };
+function persistSession(session) {
+  saveSession(session.jar, { source: session.source, username: session.username, tokens: session.tokens });
+}
+
+module.exports = { parseIntegerFlag, pageSummary, portalClientFor, persistSession };

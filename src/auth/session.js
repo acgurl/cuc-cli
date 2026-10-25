@@ -5,7 +5,8 @@ const { authRequired } = require('../errors');
 const { isSsoUrl } = require('../util');
 const { CookieJar } = require('../cookies');
 const { loadSession, saveSession } = require('../store');
-const { BKJW_APP, PCARD_LOGIN } = require('./cas');
+const { PCARD_LOGIN } = require('./cas');
+const { TimetableClient } = require('../timetable');
 const { ActivityClient } = require('../activity');
 const { MessageClient } = require('../message');
 const { VisitorClient } = require('../visitor');
@@ -62,8 +63,9 @@ async function inspectSession(session) {
   };
 
   await probe(result, 'timetable', async function () {
-    const page = await http.getPage(BKJW_APP, { label: '课表站点' });
-    return !isSsoUrl(page.url) && !isLoginHtml(page.html);
+    // 只探测外壳页会漏掉模块接口 403，必须调用一次真实接口。
+    const term = await new TimetableClient(jar).currentTerm();
+    return !!(term && term.code);
   });
 
   await probe(result, 'card', async function () {

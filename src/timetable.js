@@ -5,8 +5,11 @@ const { CUCError, CODES, authRequired } = require('./errors');
 const Normalize = require('./normalize');
 const { isSsoUrl, todayLocal, weekdayOf, splitTerm } = require('./util');
 
-const BASE = 'https://bkjw.cuc.edu.cn/dtjwapp/sys/wdkb';
+const ORIGIN = 'https://bkjw.cuc.edu.cn';
+const BASE = ORIGIN + '/dtjwapp/sys/wdkb';
 const APP_URL = BASE + '/*default/index.do';
+const APP_CONFIG = ORIGIN + '/dtjwapp/sys/funauthapp/api/getAppConfig/';
+const APP_ROLE = ORIGIN + '/dtjwapp/sys/funauthapp/api/changeAppRole/wdkb/';
 const HEADERS = {
   'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
   'X-Requested-With': 'XMLHttpRequest',
@@ -28,23 +31,40 @@ function extractStudentId(html) {
   return null;
 }
 
+function extractAppId(html) {
+  const match = /APPID\s*:\s*["'](\d+)["']/.exec(html || '');
+  return match ? match[1] : null;
+}
+
 class TimetableClient {
-  constructor(jar) {
+  constructor(jar, options) {
+    const opts = options || {};
     this.http = new HttpClient({ jar: jar });
+    this.onJarChange = opts.onJarChange || null;
     this.currentTermCache = null;
     this.termListCache = null;
     this.studentId = null;
     this.profileCache = null;
+    this.shellHtml = null;
+    this.rolePromise = null;
   }
 
-  async post(path, params, key) {
+  async post(path, params, key, retried) {
     const response = await this.http.request(BASE + path, {
       method: 'POST',
       headers: HEADERS,
       body: new URLSearchParams(params || {}).toString(),
       label: '课表接口'
     });
-    if (response.status === 401 || response.status === 403 || isSsoUrl(response.url)) throw authRequired(response.url);
+    if (response.status === 401 || isSsoUrl(response.url)) throw authRequired(response.url);
+    // 应用角色未在当前会话中选中时，模块接口一律返回 403；选中角色会换发 _WEU，需重试。
+    if (response.status === 403) {
+      if (!retried) {
+        await this.ensureAppRole();
+        return this.post(path, params, key, true);
+      }
+      throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口拒绝访问（HTTP 403），当前账号可能没有该功能的权限');
+    }
     const text = await response.text();
     const trimmed = text.trim();
     if (!trimmed) throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口返回了空响应');
@@ -78,7 +98,52 @@ class TimetableClient {
     }
     const id = extractStudentId(page.html);
     if (id) this.studentId = id;
+    this.shellHtml = page.html;
     return page.html;
+  }
+
+  ensureAppRole() {
+    const self = this;
+    if (!this.rolePromise) {
+      this.rolePromise = this.selectAppRole().catch(function (error) {
+        self.rolePromise = null;
+        throw error;
+      });
+    }
+    return this.rolePromise;
+  }
+
+  async selectAppRole() {
+    const html = this.shellHtml || await this.fetchShell();
+    const appId = extractAppId(html);
+    if (!appId) return false;
+    const response = await this.http.request(APP_CONFIG + 'wdkb-' + appId + '.do', { label: '课表应用配置' });
+    let config;
+    try {
+      config = JSON.parse(await response.text());
+    } catch (error) {
+      return false;
+    }
+    const roles = config && config.HEADER && Array.isArray(config.HEADER.dropMenu) ? config.HEADER.dropMenu : [];
+    const role = roles.filter(function (item) { return item.active; })[0] || roles[0];
+    if (!role || !role.id) return false;
+    const body = new URLSearchParams({ selectedRoleId: role.id }).toString();
+    const selected = await this.http.request(APP_ROLE + role.id + '.do', {
+      method: 'POST',
+      headers: HEADERS,
+      body: body,
+      label: '课表应用角色'
+    });
+    let result;
+    try {
+      result = JSON.parse(await selected.text());
+    } catch (error) {
+      return false;
+    }
+    if (selected.status !== 200 || !result || !result.success) return false;
+    // 角色保存在换发的 _WEU cookie 里，不回写会话下次运行会重新 403。
+    if (this.onJarChange) this.onJarChange();
+    return true;
   }
 
   async currentTerm() {
@@ -142,9 +207,9 @@ class TimetableClient {
       this.profileCache = {
         studentId: (row && row.XH) || id,
         name: (row && row.XM) || null,
-        college: (row && row.YXDM_DISPLAY) || null,
-        major: (row && row.ZYDM_DISPLAY) || null,
-        className: (row && row.BJDM_DISPLAY) || null
+        college: (row && (row.YXDM_DISPLAY || row.YXMC)) || null,
+        major: (row && (row.ZYDM_DISPLAY || row.ZYMC)) || null,
+        className: (row && (row.BJDM_DISPLAY || row.BJMC)) || null
       };
     } catch (error) {
       if (error && error.code === CODES.AUTH_REQUIRED) throw error;
@@ -179,13 +244,12 @@ class TimetableClient {
     const parts = splitTerm(term.code);
     const results = await Promise.all([
       this.post('/modules/jshkcb/jc.do', {}, 'jc'),
-      this.post('/wdkbController/cxjcgxxx.do', { requestParamStr: JSON.stringify({ XNXQDM: term.code }) }, 'cxjcgxxx'),
       this.post('/modules/jshkcb/cxjcs.do', { XN: parts.xn, XQ: parts.xq }, 'cxjcs')
     ]);
     const normalized = Normalize.normalizePeriods(
       results[0].rows || [],
-      results[1].rows || [],
-      (results[2].rows && results[2].rows[0]) || null
+      [],
+      (results[1].rows && results[1].rows[0]) || null
     );
     return {
       term: term,
