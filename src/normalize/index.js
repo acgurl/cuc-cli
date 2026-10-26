@@ -10,6 +10,7 @@ module.exports = Object.assign(
   require('./activity'),
   require('./message'),
   require('./visitor'),
+  require('./library'),
   {
     numberOrNull: numberOrNull,
     htmlToText: htmlToText

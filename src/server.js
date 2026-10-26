@@ -14,12 +14,13 @@ const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
 const ALLOWED_ROOTS = new Set([
   'status', 'tt', 'timetable', 'card', 'activity', 'act',
-  'msg', 'message', 'inbox', 'visitor', 'visit', 'lms'
+  'msg', 'message', 'inbox', 'visitor', 'visit', 'lms', 'lib', 'library'
 ]);
 
 // 交互式或改变身份的参数不允许从网络传入。
 const SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
 const FLAG_PATTERN = /^[a-z][a-z0-9-]*$/;
+const BLOCKED_PATHS = new Set(['/lib/book/auth', '/library/book/auth']);
 
 const INDEX = {
   name: 'cuc-cli server',
@@ -34,7 +35,13 @@ const INDEX = {
     'GET /visitor/my?status=pending',
     'GET /lms/courses?term=2026-1',
     'GET /lms/todo',
-    'GET /lms/notices?size=10'
+    'GET /lms/notices?size=10',
+    'GET /lib/status',
+    'GET /lib/db?type=chinese&search=知网',
+    'GET /lib/db/show/6',
+    'GET /lib/news?size=10',
+    'GET /lib/book/search?keyword=传播学&size=10',
+    'GET /lib/book/show/01h0445426'
   ],
   note: '只读；login/logout 不暴露；响应为 CLI --json 的原始输出'
 };
@@ -55,6 +62,13 @@ function buildArgv(url) {
   }
   if (!ALLOWED_ROOTS.has(segments[0])) {
     throw httpError(404, '未知或不允许的命令：' + segments[0]);
+  }
+  const normalizedPath = '/' + segments.join('/');
+  const blocked = Array.from(BLOCKED_PATHS).some(function (prefix) {
+    return normalizedPath === prefix || normalizedPath.indexOf(prefix + '/') === 0;
+  });
+  if (blocked) {
+    throw httpError(403, '该命令需要在本机交互执行：' + normalizedPath);
   }
 
   const argv = segments.slice();
@@ -235,6 +249,7 @@ module.exports = {
   authorize,
   statusForExit,
   runCli,
+  BLOCKED_PATHS,
   DEFAULT_HOST,
   DEFAULT_PORT
 };

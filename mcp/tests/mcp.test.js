@@ -11,7 +11,7 @@ test('工具列表覆盖全部只读命令', function () {
   const tools = listTools();
   assert.deepStrictEqual(
     tools.map(function (tool) { return tool.name; }),
-    ['cuc_status', 'cuc_timetable', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_request']
+    ['cuc_status', 'cuc_timetable', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_request']
   );
 
   const expected = {
@@ -20,7 +20,9 @@ test('工具列表覆盖全部只读命令', function () {
     cuc_activity: ['list', 'home', 'show', 'categories', 'my', 'favorites', 'tickets', 'calendar'],
     cuc_message: ['list', 'show', 'apps'],
     cuc_visitor: ['my', 'pending', 'show', 'info'],
-    cuc_lms: ['courses', 'todo', 'notices', 'notice', 'scores', 'exams', 'course', 'public']
+    cuc_lms: ['courses', 'todo', 'notices', 'notice', 'scores', 'exams', 'course', 'public'],
+    cuc_library: ['status', 'db', 'news'],
+    cuc_library_book: ['search', 'show']
   };
 
   Object.keys(expected).forEach(function (name) {
@@ -107,6 +109,40 @@ test('buildRequest 映射畅课参数', function () {
   assert.throws(function () { buildRequest('cuc_lms', { action: 'todo', id: 1 }); }, /不支持参数/);
 });
 
+test('buildRequest 映射图书馆参数', function () {
+  assert.deepStrictEqual(
+    buildRequest('cuc_library', { action: 'status' }),
+    { path: '/lib/status', query: {} }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_library', { action: 'db', type: 'chinese', search: '知网', page: 2, size: 10 }),
+    { path: '/lib/db', query: { type: 'chinese', search: '知网', page: 2, size: 10 } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_library', { action: 'db', id: 6 }),
+    { path: '/lib/db', query: { id: '6' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_library', { action: 'news', page: 2, size: 20 }),
+    { path: '/lib/news', query: { page: 2, size: 20 } }
+  );
+  assert.throws(function () { buildRequest('cuc_library', { action: 'db', type: 'bad' }); }, /type 应为/);
+});
+
+test('buildRequest 映射馆藏检索参数', function () {
+  assert.deepStrictEqual(
+    buildRequest('cuc_library_book', { action: 'search', keyword: '传播学', field: 'title', page: 2, size: 10 }),
+    { path: '/lib/book/search', query: { keyword: '传播学', field: 'title', page: 2, size: 10 } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_library_book', { action: 'show', id: '01h0445426' }),
+    { path: '/lib/book/show', query: { id: '01h0445426' } }
+  );
+  assert.throws(function () { buildRequest('cuc_library_book', { action: 'search' }); }, /需要参数 keyword/);
+  assert.throws(function () { buildRequest('cuc_library_book', { action: 'show' }); }, /需要参数 id/);
+  assert.throws(function () { buildRequest('cuc_library_book', { action: 'search', keyword: 'x', field: 'bad' }); }, /field 应为/);
+});
+
 test('buildRequest 拒绝非法工具、参数与取值', function () {
   assert.throws(function () { buildRequest('cuc_unknown', {}); }, /未知工具/);
   assert.throws(function () { buildRequest('cuc_timetable', {}); }, /action 应为/);
@@ -147,7 +183,7 @@ test('initialize 回显协议版本并声明工具能力', async function () {
 test('tools/list 返回全部工具，ping 返回空结果', async function () {
   const handle = createMcp({ request: async function () { return {}; } });
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 8);
+  assert.strictEqual(list.result.tools.length, 10);
   const ping = await handle({ jsonrpc: '2.0', id: 3, method: 'ping' });
   assert.deepStrictEqual(ping.result, {});
 });

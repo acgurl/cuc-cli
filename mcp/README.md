@@ -21,6 +21,8 @@
 CUC_SERVER_KEY="$(openssl rand -hex 24)" node bin/cuc-server.js
 ```
 
+图书馆工具 `cuc_library` 与 `cuc_library_book` 只访问公开只读接口，不需要统一认证登录；馆藏检索默认会自动无头刷新 WAF Cookie，失败时可在本机运行 `cuc lib book auth --show` 排查，其余工具仍依赖本机保存的统一认证会话。
+
 ## stdio 模式
 
 MCP 服务由客户端通过 stdio 拉起，不需要单独监听端口：
@@ -157,6 +159,8 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 | `cuc_message` | `list` / `show` / `apps` | `app`、`filter`、`search`、`page`、`size`、`all`、`id`、`msgId` |
 | `cuc_visitor` | `my` / `pending` / `show` / `info` | `status`、`keyword`、`from`、`to`、`page`、`size`、`all`、`id` |
 | `cuc_lms` | `courses` / `todo` / `notices` / `notice` / `scores` / `exams` / `course` / `public` | `term`、`course`、`page`、`size`、`all`、`id`、`search` |
+| `cuc_library` | `status` / `db` / `news` | `type`、`search`、`page`、`size`、`id` |
+| `cuc_library_book` | `search` / `show` | `keyword`、`field`、`page`、`size`、`id` |
 | `cuc_request` | - | `path`、`query`（高级用法，直接调用只读接口） |
 
 参数说明：
@@ -170,6 +174,9 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 - `cuc_message` 的 `filter`：`all` / `unread` / `collected`。
 - `cuc_lms` 的 `course` action 必须传 `id`；`notice` action 必须同时传 `course` 与 `id`；其余 action 的 `course` 参数是课程 ID 或名称关键词。
 - `cuc_lms` 的 `exams` 默认只返回未结束的考试，`all` 为 `true` 时包含历史考试。
+- `cuc_library` 的 `db` action 不传 `id` 时列出数据库，传 `id` 时返回详情与访问入口；`type` 可选 `all`（默认）/ `chinese` / `foreign` / `trial`。
+- `cuc_library_book` 的 `search` action 必须传 `keyword`；`field` 可选 `all`（默认）/ `title` / `author` / `publisher` / `isbn` / `subject` / `classno` / `summary` / `pubdate`；`show` action 必须传 `id`。
+- 馆藏检索 Cookie 失效时会自动在后台无头刷新；如失败，可在本机运行 `cuc lib book auth --show` 通过可见浏览器排查。该命令不能通过 MCP 或 HTTP 远程触发。
 - `all` 为布尔值，开启后自动翻页获取全部结果。
 
 ## 调用示例

@@ -45,6 +45,18 @@ const PARAMS = {
     flag: 'status',
     description: '访客状态，默认全部'
   },
+  libType: {
+    type: 'string',
+    enum: ['all', 'chinese', 'foreign', 'trial'],
+    flag: 'type',
+    description: '数据库类型：全部 / 中文 / 外文 / 试用'
+  },
+  bookField: {
+    type: 'string',
+    enum: ['all', 'title', 'author', 'publisher', 'isbn', 'subject', 'classno', 'summary', 'pubdate', 'title-exact'],
+    flag: 'field',
+    description: '馆藏检索字段，默认 all'
+  },
   month: { type: 'string', description: '月份，格式 YYYY-MM' },
   start: { type: 'string', description: '开始日期 YYYY-MM-DD' },
   end: { type: 'string', description: '结束日期 YYYY-MM-DD' },
@@ -53,7 +65,7 @@ const PARAMS = {
   msgId: { type: 'string', flag: 'msg-id', description: '消息 ID（与收件箱 ID 不同时使用）' },
   app: { type: 'string', description: '应用名称或 ID' },
   filter: { type: 'string', enum: ['all', 'unread', 'collected'], description: '全部 / 未读 / 收藏' },
-  keyword: { type: 'string', description: '访客姓名、证件号或手机号' }
+  keyword: { type: 'string', description: '搜索关键词' }
 };
 
 const TOOLS = [
@@ -152,6 +164,25 @@ const TOOLS = [
       exams: { course: 'course', all: 'all' },
       course: { id: true, size: 'size' },
       public: { search: 'search', page: 'page', size: 'size' }
+    }
+  },
+  {
+    name: 'cuc_library',
+    description: '图书馆（ilib.cuc.edu.cn）只读查询。action：status（实时在馆人数、座位预约、馆内温度、未读消息）、db（数据库导航，可选 type、search、page、size；传 id 时查看单个数据库详情与访问入口）、news（图书馆新闻资讯，可选 page、size）。无需登录。',
+    path: ['lib'],
+    actions: {
+      status: {},
+      db: { id: 'id', type: 'libType', search: 'search', page: 'page', size: 'size' },
+      news: { page: 'page', size: 'size' }
+    }
+  },
+  {
+    name: 'cuc_library_book',
+    description: '图书馆馆藏检索（lib.cuc.edu.cn 汇文 OPAC）。action：search（关键词检索，需要 keyword，可选 field、page、size）、show（书目详情与馆藏，需要 id）。馆藏检索 Cookie 失效时会自动在后台无头刷新；失败时可运行 cuc lib book auth --show 排查。',
+    path: ['lib', 'book'],
+    actions: {
+      search: { keyword: true, field: 'bookField', page: 'page', size: 'size' },
+      show: { id: true }
     }
   },
   {

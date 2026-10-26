@@ -6,7 +6,7 @@ const { spawn } = require('node:child_process');
 const { CookieJar } = require('../cookies');
 const { CUCError, CODES } = require('../errors');
 const { sleep } = require('../util');
-const { browserProfileDir } = require('../store');
+const { browserProfileDir, headlessBrowserProfileDir } = require('../store');
 const { BKJW_APP, PCARD_LOGIN } = require('./cas');
 
 const SSO_LOGIN = 'https://sso.cuc.edu.cn/authserver/login?service=' + encodeURIComponent('https://i.cuc.edu.cn/login');
@@ -71,8 +71,10 @@ async function existingDevtools(profile) {
   }
 }
 
-async function launch(profile) {
+async function launch(profile, targetUrl, options) {
   const executable = findBrowser();
+  const opts = options || {};
+  const startUrl = targetUrl || SSO_LOGIN;
   const args = [
     '--user-data-dir=' + profile,
     '--remote-debugging-port=0',
@@ -81,10 +83,14 @@ async function launch(profile) {
     '--no-default-browser-check',
     '--disable-sync',
     '--disable-background-mode',
-    '--disable-features=Translate,MediaRouter,OptimizationHints',
-    '--new-window',
-    SSO_LOGIN
+    '--disable-features=Translate,MediaRouter,OptimizationHints'
   ];
+  if (opts.headless) {
+    args.push('--headless=new', '--disable-gpu', '--window-size=1280,800');
+  } else {
+    args.push('--new-window');
+  }
+  args.push(startUrl);
   const child = spawn(executable, args, { detached: false, stdio: 'ignore' });
   child.unref();
   const deadline = Date.now() + 20000;
@@ -202,25 +208,117 @@ async function waitFor(cdp, predicate, timeoutMs, onTick) {
   return null;
 }
 
-function toJar(cookies) {
+function isHostCookie(cookie, host) {
+  const domain = String(cookie.domain || '').toLowerCase().replace(/^\./, '');
+  const target = String(host || '').toLowerCase();
+  return !!target && (domain === target || domain.endsWith('.' + target));
+}
+
+function cookieEntry(cookie) {
+  const expires = cookie.session ? null : Math.round(Number(cookie.expirationDate || 0) * 1000) || null;
+  if (expires !== null && expires <= Date.now()) return null;
+  return {
+    name: cookie.name,
+    value: cookie.value,
+    domain: cookie.domain,
+    hostOnly: !String(cookie.domain || '').startsWith('.'),
+    path: cookie.path || '/',
+    secure: !!cookie.secure,
+    httpOnly: !!cookie.httpOnly,
+    expires: expires
+  };
+}
+
+function jarFromCookies(cookies, predicate) {
   const jar = new CookieJar();
   for (let i = 0; i < cookies.length; i++) {
     const cookie = cookies[i];
-    if (!isCampusCookie(cookie)) continue;
-    const expires = cookie.session ? null : Math.round(Number(cookie.expirationDate || 0) * 1000) || null;
-    if (expires !== null && expires <= Date.now()) continue;
-    jar.add({
-      name: cookie.name,
-      value: cookie.value,
-      domain: cookie.domain,
-      hostOnly: !String(cookie.domain || '').startsWith('.'),
-      path: cookie.path || '/',
-      secure: !!cookie.secure,
-      httpOnly: !!cookie.httpOnly,
-      expires: expires
-    });
+    if (!predicate(cookie)) continue;
+    const entry = cookieEntry(cookie);
+    if (entry) jar.add(entry);
   }
   return jar;
+}
+
+function toJar(cookies) {
+  return jarFromCookies(cookies, isCampusCookie);
+}
+
+function toHostJar(cookies, host) {
+  return jarFromCookies(cookies, function (cookie) {
+    return isHostCookie(cookie, host);
+  });
+}
+
+async function captureSiteCookies(options) {
+  const opts = options || {};
+  if (!opts.url) throw new CUCError(CODES.INVALID_PARAM, '缺少要访问的地址');
+  const host = opts.host || new URL(opts.url).hostname;
+  const notify = opts.onStatus || function () {};
+  const timeoutMs = opts.timeoutMs || 30000;
+  const settleMs = opts.settleMs === undefined ? 5000 : opts.settleMs;
+  const profile = opts.profile || (opts.headless ? headlessBrowserProfileDir() : browserProfileDir());
+  fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+
+  let info = await existingDevtools(profile);
+  let launched = false;
+  if (!info) {
+    notify(opts.headless ? '正在后台通过人机检测…' : '正在打开独立浏览器窗口…');
+    const started = await launch(profile, opts.url, { headless: !!opts.headless });
+    info = started.info;
+    launched = true;
+  } else {
+    notify('复用已打开的专用浏览器窗口…');
+  }
+
+  const cdp = await CDP.connect(info.wsUrl, 10000);
+  let targetId = null;
+  try {
+    if (!launched) {
+      const target = await cdp.send('Target.createTarget', { url: opts.url });
+      targetId = target.targetId;
+    }
+
+    const waitNames = opts.waitForCookies || [];
+    let ready = false;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (cdp.closed) throw new CUCError(CODES.CANCELLED, '浏览器窗口已关闭');
+      const current = await getCookies(cdp);
+      const hostCookies = current.filter(function (cookie) {
+        return isHostCookie(cookie, host);
+      });
+      if (hostCookies.length && waitNames.every(function (name) {
+        return hostCookies.some(function (cookie) { return cookie.name === name; });
+      })) {
+        ready = true;
+        break;
+      }
+      await sleep(500);
+    }
+
+    if (settleMs) {
+      notify(ready ? '检测完成，正在读取 Cookie…' : '等待人机检测完成…');
+      await sleep(settleMs);
+    }
+    const cookies = await getCookies(cdp);
+    const jar = toHostJar(cookies, host);
+    if (!jar.cookies.length) {
+      throw new CUCError(CODES.TIMEOUT, '未获取到 ' + host + ' 的 Cookie，请稍后重试');
+    }
+
+    if (!opts.keep) {
+      if (targetId) {
+        try { await cdp.send('Target.closeTarget', { targetId: targetId }); } catch (error) { /* 忽略 */ }
+      }
+      if (launched) {
+        try { await cdp.send('Browser.close', {}); } catch (error) { /* 忽略 */ }
+      }
+    }
+    return { jar: jar, cookies: jar.toJSON(), kept: !!opts.keep };
+  } finally {
+    cdp.close();
+  }
 }
 
 async function loginWithBrowser(options) {
@@ -282,9 +380,12 @@ async function loginWithBrowser(options) {
 
 module.exports = {
   loginWithBrowser,
+  captureSiteCookies,
   findBrowser,
   isCampusCookie,
+  isHostCookie,
   hasLoginCookie,
   hasSiteCookie,
+  toHostJar,
   __test: { launch, existingDevtools, CDP, getCookies, toJar }
 };

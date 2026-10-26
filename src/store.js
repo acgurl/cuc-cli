@@ -28,6 +28,10 @@ function browserProfileDir() {
   return path.join(homeDir(), 'browser-profile');
 }
 
+function headlessBrowserProfileDir() {
+  return path.join(homeDir(), 'browser-profile-headless');
+}
+
 function readJson(file, fallback) {
   let text;
   try {
@@ -88,6 +92,47 @@ function clearSession() {
   }
 }
 
+function opacPath() {
+  return path.join(homeDir(), 'opac.json');
+}
+
+function loadOpacCookies() {
+  let data;
+  try {
+    data = readJson(opacPath(), null);
+  } catch (error) {
+    throw new CUCError(CODES.INTERNAL, '馆藏检索 Cookie 文件损坏，请运行 cuc lib book auth 重新生成');
+  }
+  if (!data || !Array.isArray(data.cookies) || !data.cookies.length) return null;
+  const jar = CookieJar.fromJSON(data.cookies);
+  if (!jar.cookies.length) return null;
+  return {
+    version: data.version || 1,
+    updatedAt: data.updatedAt || null,
+    jar: jar
+  };
+}
+
+function saveOpacCookies(jar) {
+  const data = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    cookies: jar.toJSON()
+  };
+  writeJson(opacPath(), data);
+  return data;
+}
+
+function clearOpacCookies() {
+  try {
+    fs.unlinkSync(opacPath());
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 function loadConfig() {
   return readJson(configPath(), {}) || {};
 }
@@ -108,9 +153,14 @@ module.exports = {
   sessionPath,
   configPath,
   browserProfileDir,
+  headlessBrowserProfileDir,
   loadSession,
   saveSession,
   clearSession,
+  opacPath,
+  loadOpacCookies,
+  saveOpacCookies,
+  clearOpacCookies,
   loadConfig,
   saveConfig,
   captchaPath

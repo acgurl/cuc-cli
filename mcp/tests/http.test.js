@@ -172,7 +172,7 @@ test('Streamable HTTP：显式只要 JSON 时返回普通响应', async function
       body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' })
     });
     assert.strictEqual(list.status, 200);
-    assert.strictEqual((await list.json()).result.tools.length, 8);
+    assert.strictEqual((await list.json()).result.tools.length, 10);
   });
 });
 
@@ -450,7 +450,7 @@ test('旧版 SSE：endpoint 事件引导客户端把请求 POST 到 /messages', 
     assert.strictEqual(message.event, 'message');
     const payload = JSON.parse(message.data);
     assert.strictEqual(payload.id, 7);
-    assert.strictEqual(payload.result.tools.length, 8);
+    assert.strictEqual(payload.result.tools.length, 10);
 
     const notification = await fetch(base + '/messages?sessionId=' + encodeURIComponent(sessionId), {
       method: 'POST',

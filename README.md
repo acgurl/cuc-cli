@@ -1,6 +1,6 @@
 # cuc-cli
 
-中国传媒大学 i.cuc 融合门户的**非官方**命令行客户端，覆盖课表、校园卡、活动平台、消息中心、访客门户与畅课（courses.cuc.edu.cn）查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
+中国传媒大学 i.cuc 融合门户的**非官方**命令行客户端，覆盖课表、校园卡、活动平台、消息中心、访客门户、畅课（courses.cuc.edu.cn）与图书馆（ilib.cuc.edu.cn）查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
 
 - 零第三方依赖，要求 Node.js 22.4+
 - 两种登录：终端密码登录、独立浏览器网页登录（支持扫码 / 短信 / 滑块验证）
@@ -49,6 +49,11 @@ cuc lms courses
 cuc lms todo
 cuc lms notices --size 10
 cuc lms course 高等数学
+cuc lib status
+cuc lib db --type trial
+cuc lib news --size 5
+cuc lib book auth
+cuc lib book search 传播学
 cuc card balance
 cuc card tx --from 2026-10-17 --to 2026-10-24 --size 10
 cuc activity list --time ongoing
@@ -67,7 +72,7 @@ cuc visitor info
 | 命令 | 说明 |
 | --- | --- |
 | `cuc login` | 密码登录，默认使用当前配置的用户名 |
-| `cuc login --web` | 打开独立浏览器窗口登录 |
+| `cuc login --web` | 打开独立浏览器窗口登录，登录后在后台完成图书馆人机检测 |
 | `cuc login --web --keep` | 登录成功后保留浏览器窗口 |
 | `cuc login --user 学号` | 指定用户名 |
 | `echo '密码' \| cuc login --password-stdin` | 非交互登录 |
@@ -91,7 +96,8 @@ cuc visitor info
 1. 用独立 profile 启动 Edge（找不到时可设 `CUC_BROWSER` 指定 Chrome/Edge）；
 2. 等待你在窗口里完成登录；
 3. 检测到 CAS 登录 Cookie 后，自动打开课表、校园卡与消息中心页面建立会话；
-4. 抓取 Cookie 并关闭窗口（除非 `--keep`）。
+4. 登录完成后在后台用无头浏览器通过图书馆人机检测，并保存馆藏检索 Cookie；
+5. 抓取 Cookie 并关闭窗口（除非 `--keep`）。
 
 专用 profile 位于 `~/.cuc-cli/browser-profile`，下次网页登录会复用它。
 
@@ -140,6 +146,32 @@ cuc lms course 高等数学
 cuc lms exams --course 线性代数
 cuc lms public --search 竞赛
 ```
+
+### 图书馆
+
+对接 `ilib.cuc.edu.cn`（超星智慧图书馆门户），只读查询实时馆情、数据库导航与新闻资讯。这些接口都是公开只读接口，不需要登录。
+
+| 命令 | 说明 |
+| --- | --- |
+| `cuc lib status` | 实时在馆状态、座位预约、馆内温度、未读消息 |
+| `cuc lib db [--type all\|chinese\|foreign\|trial] [--search TEXT] [--page N] [--size N]` | 数据库导航，默认每页 20 个 |
+| `cuc lib db show ID` | 数据库详情、简介与访问入口 |
+| `cuc lib news [--page N] [--size N]` | 图书馆新闻资讯，默认每页 10 条 |
+| `cuc lib book auth [--keep]` | 打开浏览器通过馆藏检索的人机检测，保存 Cookie |
+| `cuc lib book search KEYWORD [--field FIELD] [--page N] [--size N]` | 馆藏（纸本图书/期刊）检索 |
+| `cuc lib book show ID` | 书目详情、馆藏明细与借阅趋势 |
+
+```bash
+cuc lib status
+cuc lib db --search 知网
+cuc lib db show 6
+cuc lib news --size 5 --page 2
+cuc lib book auth
+cuc lib book search 传播学 --size 10
+cuc lib book show 01h0445426
+```
+
+实时馆情来自图书馆门户的公开数据源，单个模块偶发上游错误时会在 stderr 提示，其余字段仍会正常输出。`cuc login --web` 会在登录后自动后台刷新馆藏检索 Cookie；`cuc lib book search` / `book show` 发现 Cookie 失效也会自动无头刷新。需要排查时可运行 `cuc lib book auth --show` 打开可见浏览器。Cookie 保存在 `~/.cuc-cli/opac.json`，与统一认证会话分离。
 
 ### 校园卡
 
@@ -287,6 +319,9 @@ cuc card balance --json
 cuc activity list --json
 cuc msg list --json
 cuc visitor my --json
+cuc lib status --json
+cuc lib db --json
+cuc lib book search 传播学 --json
 cuc status --json
 ```
 
@@ -307,6 +342,12 @@ curl -H "X-API-Key: <KEY>" http://127.0.0.1:8787/tt/today
 curl -H "Authorization: Bearer <KEY>" "http://127.0.0.1:8787/card/tx?from=2026-10-17&to=2026-10-24&size=10"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lms/todo"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lms/courses?term=2026-1"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/status"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/db?type=trial&size=5"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/db/show/6"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/news?size=5"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/book/search?keyword=传播学&size=5"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/book/show/01h0445426"
 ```
 
 映射规则：
@@ -338,7 +379,7 @@ WantedBy=multi-user.target
 
 ### MCP 客户端
 
-`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 7 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
+`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 9 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
 
 默认使用 stdio，由客户端拉起：
 
@@ -384,6 +425,7 @@ CUC_SERVER_KEY="<与 cuc-server 相同>" CUC_MCP_KEY="<随机字符串>" \
 
 - 所有模块均为只读：活动报名、消息标记已读、访客邀请与审核等写操作都不在 CLI 范围内
 - 会话保存在 `~/.cuc-cli/session.json`，包含 `sso` / `bkjw` / `pcard` / `i.cuc` / `identity.courses` / `courses` 的会话 Cookie 与活动平台 JWT，权限为 `0600`
+- 馆藏检索的 WAF Cookie 单独保存在 `~/.cuc-cli/opac.json`，不包含统一认证凭据，权限为 `0600`
 - 密码只在内存中使用，不写入配置或日志；`CUC_PASSWORD` 仅用于非交互场景
 - 配置保存在 `~/.cuc-cli/config.json`，只记录用户名等非敏感信息
 - `openid`、`idserial`、卡号、账号等字段只在内存中使用，不落盘、不输出；访客手机号与证件号只输出脱敏值
@@ -402,6 +444,7 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 | `CUC_USERNAME` | 登录用户名 |
 | `CUC_PASSWORD` | 密码，仅建议在受控的非交互环境使用 |
 | `CUC_BROWSER` | Edge / Chrome 可执行文件路径 |
+| `CUC_OPAC_AUTO_AUTH` | 设为 `0` 或 `false` 时关闭馆藏检索 WAF Cookie 的按需自动刷新 |
 | `CUC_SERVER_KEY` | HTTP 服务的 API Key；未设置时 `cuc-server` 拒绝启动 |
 | `CUC_SERVER_HOST` | HTTP 监听地址，默认 `127.0.0.1` |
 | `CUC_SERVER_PORT` | HTTP 监听端口，默认 `8787` |
@@ -455,6 +498,17 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 - 课程详情页对未登录用户关闭，必须先完成统一认证；公开课在未登录时只能看热门与最新
 - 接口属于 TronClass 内部 API，升级后字段可能变化
 
+**图书馆**
+
+- 依赖 `ilib.cuc.edu.cn` 的超星门户模块；门户改版或调整数据源时，`cuc lib status` 的单个字段可能暂时不可用
+- 数据库详情以门户公开数据为准，访问入口可能需要校园网或统一认证后才能打开
+- 新闻资讯来自超星门户的公开文章列表，原文链接可能指向微信公众号
+- 馆藏检索走 `lib.cuc.edu.cn` 汇文 OPAC，默认自动无头刷新 WAF Cookie；如上游加强无头检测或需要调试，可用 `cuc lib book auth --show` 切换可见浏览器
+- 并发请求通过 `~/.cuc-cli/opac-auth.lock` 合并刷新，避免同时启动多个浏览器；可用 `CUC_OPAC_AUTO_AUTH=0` 关闭按需自动刷新
+- 馆藏检索的 WAF Cookie 单独保存在 `~/.cuc-cli/opac.json`，与统一认证会话分离；`cuc logout` 不会删除它
+- 书目详情与馆藏表格由服务端 HTML 渲染，页面改版可能导致解析失败
+- 个人借阅、续借、预约等 OPAC 登录功能未接入
+
 ## 开发
 
 ```bash
@@ -464,7 +518,7 @@ npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测
 
 pre-commit 钩子位于 `.githooks/pre-commit`，暂存了 `.js` 或 `package.json` 变更时运行 `npm test`，测试不通过则中止提交。
 
-测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/畅课/活动/消息/访客归一化、活动令牌与日历范围、消息列表参数、CLI 参数解析、HTTP 服务鉴权与转发，以及 MCP 工具映射、协议处理与 HTTP/SSE 传输。
+测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/畅课/活动/消息/访客/图书馆归一化、馆藏检索 OPAC 与 WAF Cookie、无头自动刷新与并发锁、活动令牌与日历范围、消息列表参数、CLI 参数解析、HTTP 服务鉴权与转发，以及 MCP 工具映射、协议处理与 HTTP/SSE 传输。
 
 目录：
 
@@ -482,8 +536,11 @@ src/activity.js         活动平台客户端（CAS 票据换 JWT）
 src/message.js          消息中心客户端（CAS 建立 i.cuc 会话）
 src/visitor.js          访客门户客户端（复用 apps JWT）
 src/lms.js              畅课客户端（courses.cuc.edu.cn）
+src/library.js          图书馆客户端（ilib.cuc.edu.cn 公开只读接口）
+src/library-opac.js     馆藏检索客户端（lib.cuc.edu.cn 汇文 OPAC）
+src/opac-auth.js        馆藏检索 WAF Cookie 的无头刷新、验证与并发锁
 src/crypto.js           CAS / 校园卡加密
-src/normalize/          按域归一化（课表/校园卡/活动/消息/访客）
+src/normalize/          按域归一化（课表/校园卡/活动/消息/访客/图书馆）
 src/http.js             带 Cookie 的 HTTP 客户端
 src/cookies.js          CookieJar
 src/store.js            本地会话与配置

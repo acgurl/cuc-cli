@@ -9,6 +9,7 @@ const { handleActivity } = require('./commands/activity');
 const { handleMessage } = require('./commands/message');
 const { handleVisitor } = require('./commands/visitor');
 const { handleLms, LMS_USAGE } = require('./commands/lms');
+const { handleLibrary, LIBRARY_USAGE } = require('./commands/library');
 const { BOOLEAN_FLAGS } = require('./flags');
 
 
@@ -106,6 +107,9 @@ function helpText() {
     '畅课（courses.cuc.edu.cn）',
     ...LMS_USAGE,
     '',
+    '图书馆（ilib.cuc.edu.cn）',
+    ...LIBRARY_USAGE,
+    '',
     '通用选项',
     '  --json                         输出原始 JSON',
     '  --no-color                     关闭颜色',
@@ -137,7 +141,9 @@ const COMMANDS = {
   inbox: function (positionals, flags) { return handleMessage(positionals, flags); },
   visitor: function (positionals, flags) { return handleVisitor(positionals, flags); },
   visit: function (positionals, flags) { return handleVisitor(positionals, flags); },
-  lms: function (positionals, flags) { return handleLms(positionals, flags); }
+  lms: function (positionals, flags) { return handleLms(positionals, flags); },
+  lib: function (positionals, flags) { return handleLibrary(positionals, flags); },
+  library: function (positionals, flags) { return handleLibrary(positionals, flags); }
 };
 
 async function dispatch(parsed) {

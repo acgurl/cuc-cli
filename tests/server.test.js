@@ -31,6 +31,33 @@ test('buildArgv 把路径映射为命令、把查询参数映射为选项', func
     buildArgv(url('/lms/course/186957')),
     ['lms', 'course', '186957', '--json']
   );
+  assert.deepStrictEqual(
+    buildArgv(url('/lib/status')),
+    ['lib', 'status', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/lib/db?type=chinese&search=知网&size=10')),
+    ['lib', 'db', '--type', 'chinese', '--search', '知网', '--size', '10', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/lib/db/show/6')),
+    ['lib', 'db', 'show', '6', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/lib/news?page=2&size=5')),
+    ['lib', 'news', '--page', '2', '--size', '5', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/lib/book/search?keyword=传播学&field=title&size=5')),
+    ['lib', 'book', 'search', '--keyword', '传播学', '--field', 'title', '--size', '5', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/lib/book/show/01h0445426')),
+    ['lib', 'book', 'show', '01h0445426', '--json']
+  );
+  assert.throws(function () { buildArgv(url('/lib/book/auth')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/library/book/auth')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/lib/book/auth/extra')); }, /需要在本机交互执行/);
 });
 
 test('buildArgv 处理布尔选项并忽略重复项', function () {

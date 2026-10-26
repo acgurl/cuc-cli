@@ -6,6 +6,7 @@ const { promptText, promptHidden } = require('../prompt');
 const { loadConfig, saveConfig, loadSession, saveSession, clearSession, sessionPath } = require('../store');
 const { loginWithPassword } = require('../auth/cas');
 const { loginWithBrowser } = require('../auth/browser');
+const { refreshOpacCookies, opacAutoAuthEnabled } = require('../opac-auth');
 const { inspectSession, persistRefreshed } = require('../auth/session');
 const { TimetableClient } = require('../timetable');
 const { MessageClient } = require('../message');
@@ -74,6 +75,14 @@ async function handleLogin(flags) {
       username: config.username || null,
       tokens: tokens
     });
+    if (opacAutoAuthEnabled()) {
+      try {
+        await refreshOpacCookies({ headless: true, onStatus: Out.printStatus });
+        Out.printStatus('馆藏检索会话已保存');
+      } catch (error) {
+        Out.printWarning('馆藏检索人机检测未完成：' + error.message);
+      }
+    }
     Out.printWarnings(result.warnings || []);
     Out.printSuccess('登录成功（网页登录），会话已保存到 ' + sessionPath());
     if (result.kept) Out.printStatus('按要求保留浏览器窗口');

@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadConfig, loadSession, configPath, sessionPath } = require('../src/store');
+const { loadConfig, loadSession, configPath, sessionPath, opacPath, loadOpacCookies, saveOpacCookies, clearOpacCookies } = require('../src/store');
+const { CookieJar } = require('../src/cookies');
 
 function withHome(fn) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cuc-cli-store-'));
@@ -42,5 +43,41 @@ test('损坏的配置文件给出明确错误', function () {
     assert.throws(loadConfig, function (error) {
       return error.code === 'INTERNAL' && /配置文件格式错误/.test(error.message) && error.message.includes('config.json');
     });
+  });
+});
+
+test('馆藏检索 Cookie 独立保存与清除', function () {
+  withHome(function () {
+    assert.equal(loadOpacCookies(), null);
+    const jar = new CookieJar();
+    jar.add({
+      name: 'wengine_new_ticket',
+      value: 'ticket',
+      domain: 'lib.cuc.edu.cn',
+      hostOnly: true,
+      path: '/',
+      expires: null
+    });
+    const saved = saveOpacCookies(jar);
+    assert.equal(saved.version, 1);
+    assert.ok(saved.updatedAt);
+    assert.ok(fs.existsSync(opacPath()));
+
+    const loaded = loadOpacCookies();
+    assert.ok(loaded);
+    assert.equal(loaded.jar.cookies.length, 1);
+    assert.equal(loaded.jar.cookies[0].name, 'wengine_new_ticket');
+    assert.equal(loaded.updatedAt, saved.updatedAt);
+
+    assert.equal(clearOpacCookies(), true);
+    assert.equal(loadOpacCookies(), null);
+    assert.equal(clearOpacCookies(), false);
+  });
+});
+
+test('损坏的馆藏检索 Cookie 文件提示重新 auth', function () {
+  withHome(function () {
+    fs.writeFileSync(opacPath(), '{ not json', 'utf8');
+    assert.throws(loadOpacCookies, /Cookie 文件损坏，请运行 cuc lib book auth/);
   });
 });
