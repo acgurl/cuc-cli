@@ -13,7 +13,7 @@ const DEFAULT_TIMEOUT_MS = Number(process.env.CUC_SERVER_TIMEOUT_MS) || 60000;
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
 const ALLOWED_ROOTS = new Set([
-  'status', 'tt', 'timetable', 'card', 'activity', 'act',
+  'status', 'tt', 'timetable', 'jw', 'card', 'activity', 'act',
   'msg', 'message', 'inbox', 'visitor', 'visit', 'lms', 'lib', 'library'
 ]);
 
@@ -29,6 +29,11 @@ const INDEX = {
   examples: [
     'GET /status',
     'GET /tt/today?date=2026-10-24',
+    'GET /jw/exams?term=2026-2027-1',
+    'GET /jw/scores',
+    'GET /jw/progress',
+    'GET /jw/plan?courses=1',
+    'GET /jw/profile',
     'GET /card/tx?from=2026-10-01&to=2026-10-24',
     'GET /activity/show/53',
     'GET /msg/list?filter=unread&size=10',
@@ -43,7 +48,7 @@ const INDEX = {
     'GET /lib/book/search?keyword=传播学&size=10',
     'GET /lib/book/show/01h0445426'
   ],
-  note: '只读；login/logout 不暴露；响应为 CLI --json 的原始输出'
+  note: '只读；login/logout 与 --show-pii 不暴露；个人身份字段默认脱敏；响应为 CLI --json 的输出'
 };
 
 function httpError(status, message) {
@@ -102,6 +107,8 @@ function runCli(argv, options) {
   const opts = options || {};
   const env = Object.assign({}, process.env);
   delete env.CUC_SERVER_KEY;
+  // 网关调用不得继承本地终端的原文开关。
+  delete env.CUC_SHOW_PII;
   return new Promise(function (resolve) {
     execFile(process.execPath, [CLI_BIN].concat(argv), {
       timeout: opts.timeout || DEFAULT_TIMEOUT_MS,

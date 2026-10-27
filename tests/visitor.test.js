@@ -2,32 +2,30 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {
-  maskIdNumber,
-  maskPhone,
-  normalizeVisitorAppointment,
-  normalizeVisitorInviteConfig
-} = require('../src/normalize');
+const { normalizeVisitorAppointment, normalizeVisitorInviteConfig } = require('../src/normalize');
+const { maskIdNumber, maskPhone, maskPlate } = require('../src/privacy');
 const { isAuthError } = require('../src/apps-portal');
 const { resolveVisitorStatus, STATUS_LABELS } = require('../src/visitor');
 
-test('访客手机号与证件号脱敏：已脱敏保持原样', function () {
-  assert.equal(maskPhone('13800000000'), '131****6789');
-  assert.equal(maskPhone('131****4397'), '131****4397');
+test('访客手机号、证件号与车牌脱敏：已脱敏保持原样', function () {
+  assert.equal(maskPhone('13800000000'), '138****0000');
+  assert.equal(maskPhone('138****0000'), '138****0000');
   assert.equal(maskPhone(null), null);
-  assert.equal(maskIdNumber('110101200001011234'), '430****1988****03');
-  assert.equal(maskIdNumber('430****1988****03'), '430****1988****03');
+  assert.equal(maskIdNumber('110101200001011234'), '110****2000****34');
+  assert.equal(maskIdNumber('110****2000****34'), '110****2000****34');
   assert.equal(maskIdNumber(''), null);
+  assert.equal(maskPlate('京A12345'), '京A****5');
+  assert.equal(maskPlate('京A****5'), '京A****5');
 });
 
 test('访客预约归一化：顶部脱敏字段优先，状态与来源带标签', function () {
   const item = normalizeVisitorAppointment({
     id: 2061549,
     visitor_name: '测试访客',
-    visitor_phone_masked: '131****4397',
-    visitor_id_number_masked: '430****1988****03',
+    visitor_phone_masked: '138****0000',
+    visitor_id_number_masked: '110****2000****34',
     visitor_detail: { name: '测试访客', phone: '13800000000', id_number: '110101200001011234' },
-    host_name: '测试学生',
+    host_name: '测试被访人',
     host_no: '209999999999',
     host_dept: '数据科学与智能媒体学院',
     visit_date: '2026-09-06',
@@ -36,14 +34,19 @@ test('访客预约归一化：顶部脱敏字段优先，状态与来源带标�
     stay_days: 0,
     valid_until: '2026-09-06',
     reason: '家长来访',
-    has_car: false,
+    has_car: true,
+    plate_number: '京A12345',
     status: 6,
     status_label: '已过期',
     source: 'invite',
     create_datetime: '2026-09-06 08:38:05'
   });
-  assert.equal(item.visitorPhone, '131****4397');
-  assert.equal(item.visitorIdNumber, '430****1988****03');
+  assert.equal(item.visitorName, '测***');
+  assert.equal(item.hostName, '测****');
+  assert.equal(item.hostNo, '2099******99');
+  assert.equal(item.visitorPhone, '138****0000');
+  assert.equal(item.visitorIdNumber, '110****2000****34');
+  assert.equal(item.plateNumber, '京A****5');
   assert.equal(item.hostDept, '数据科学与智能媒体学院');
   assert.equal(item.periodLabel, '全天');
   assert.deepEqual(item.status, { code: 6, label: '已过期' });
@@ -59,7 +62,7 @@ test('待审核条目只有完整 visitor_detail 时也会脱敏', function () {
     status: 0,
     source: 'wechat_self'
   });
-  assert.equal(item.visitorName, '张三');
+  assert.equal(item.visitorName, '张*');
   assert.equal(item.visitorPhone, '138****1111');
   assert.equal(item.visitorIdNumber, '110****2000****34');
   assert.equal(item.periodLabel, '上午');

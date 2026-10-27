@@ -1,6 +1,7 @@
 'use strict';
 
-const { numberOrNull, stringOrNull } = require('./common');
+const { numberOrNull } = require('./common');
+const privacy = require('../privacy');
 
 const VISITOR_STATUS_LABELS = {
   0: '待审核',
@@ -29,23 +30,6 @@ const VISITOR_PERIOD_LABELS = {
   multi: '多日'
 };
 
-function maskIdNumber(value) {
-  const text = stringOrNull(value);
-  if (!text) return null;
-  if (text.indexOf('*') !== -1) return text;
-  if (text.length === 18) return text.slice(0, 3) + '****' + text.slice(6, 10) + '****' + text.slice(16);
-  if (text.length > 7) return text.slice(0, 3) + '****' + text.slice(-2);
-  return text;
-}
-
-function maskPhone(value) {
-  const text = stringOrNull(value);
-  if (!text) return null;
-  if (text.indexOf('*') !== -1) return text;
-  if (text.length >= 7) return text.slice(0, 3) + '****' + text.slice(-4);
-  return text;
-}
-
 function normalizeVisitorAppointment(row) {
   const r = row || {};
   const detail = r.visitor_detail || {};
@@ -54,11 +38,11 @@ function normalizeVisitorAppointment(row) {
   const visitPeriod = r.visit_period || null;
   return {
     id: numberOrNull(r.id),
-    visitorName: r.visitor_name || detail.name || null,
-    visitorPhone: maskPhone(r.visitor_phone_masked || detail.phone),
-    visitorIdNumber: maskIdNumber(r.visitor_id_number_masked || detail.id_number),
-    hostName: r.host_name || null,
-    hostNo: r.host_no || null,
+    visitorName: privacy.displayName(r.visitor_name || detail.name),
+    visitorPhone: privacy.displayPhone(r.visitor_phone_masked || detail.phone),
+    visitorIdNumber: privacy.displayIdNumber(r.visitor_id_number_masked || detail.id_number),
+    hostName: privacy.displayName(r.host_name),
+    hostNo: privacy.displayStudentId(r.host_no),
     hostDept: r.host_dept || null,
     visitDate: r.visit_date || null,
     visitPeriod: visitPeriod,
@@ -67,7 +51,7 @@ function normalizeVisitorAppointment(row) {
     validUntil: r.valid_until || null,
     reason: r.reason || null,
     hasCar: !!r.has_car,
-    plateNumber: r.plate_number || null,
+    plateNumber: privacy.displayPlate(r.plate_number),
     status: {
       code: statusCode,
       label: r.status_label || VISITOR_STATUS_LABELS[statusCode] || null
@@ -97,8 +81,6 @@ module.exports = {
   VISITOR_STATUS_LABELS,
   VISITOR_SOURCE_LABELS,
   VISITOR_PERIOD_LABELS,
-  maskIdNumber,
-  maskPhone,
   normalizeVisitorAppointment,
   normalizeVisitorInviteConfig
 };

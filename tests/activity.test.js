@@ -73,6 +73,7 @@ test('活动详情：正文转文本、场次与联系方式', function () {
   assert.equal(detail.content, '正文\n换行');
   assert.equal(detail.sessions[0].name, '第一场');
   assert.equal(detail.sessions[0].startTime, '2026-10-24 10:00');
+  assert.equal(detail.contactPerson, '老*');
   assert.equal(Object.prototype.hasOwnProperty.call(detail, 'contactPhone'), false);
 });
 
@@ -183,10 +184,11 @@ test('会话文件保存活动平台令牌', function () {
     saveSession(jar, {
       source: 'password',
       username: '209999999999',
-      tokens: { activity: { access: 'a', refresh: 'r' } }
+      tokens: { activity: { access: 'a', refresh: 'r', username: '209999999999' } }
     });
     const session = loadSession();
-    assert.equal(session.username, '209999999999');
+    assert.equal(session.username, '2099******99');
+    assert.equal(session.tokens.activity.username, undefined);
     assert.equal(session.tokens.activity.access, 'a');
     assert.equal(session.tokens.activity.refresh, 'r');
   } finally {

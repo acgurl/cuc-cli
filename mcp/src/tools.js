@@ -16,6 +16,7 @@ const PARAMS = {
   week: { type: 'integer', minimum: 1, maximum: 30, description: '教学周次（1-30）' },
   term: { type: 'string', description: '学期代码，格式 YYYY-YYYY-1 或 YYYY-YYYY-2' },
   all: { type: 'boolean', description: '自动翻页获取全部结果' },
+  courses: { type: 'boolean', description: '包含培养方案的课程清单' },
   months: { type: 'integer', minimum: 1, maximum: 12, description: '账单月份数，默认 6' },
   source: { type: 'string', enum: ['auto', 'bills', 'tx'], description: '账单来源，默认 auto' },
   from: { type: 'string', description: '开始日期 YYYY-MM-DD' },
@@ -71,7 +72,7 @@ const PARAMS = {
 const TOOLS = [
   {
     name: 'cuc_status',
-    description: '检查统一认证与课表、校园卡、活动平台、消息中心、访客门户的会话是否有效，并返回本地保存的登录信息。',
+    description: '检查统一认证与课表、教务、校园卡、活动平台、消息中心、访客门户的会话是否有效；只返回会话可用性，不返回登录用户名。',
     path: ['status']
   },
   {
@@ -86,6 +87,18 @@ const TOOLS = [
       periods: { term: 'term' },
       adjust: { term: 'term', week: 'week' },
       unscheduled: { term: 'term' }
+    }
+  },
+  {
+    name: 'cuc_jw',
+    description: '教务（bkjw.cuc.edu.cn）只读查询。action：exams（考试安排，可选 term）、scores（成绩，可选 term）、progress（学业完成度）、plan（培养方案，可选 courses 附带课程清单）、profile（学籍信息，默认脱敏且只返回必要字段）。学期代码格式 YYYY-YYYY-1 或 YYYY-YYYY-2。',
+    path: ['jw'],
+    actions: {
+      exams: { term: 'term' },
+      scores: { term: 'term' },
+      progress: {},
+      plan: { courses: 'courses' },
+      profile: {}
     }
   },
   {
@@ -134,7 +147,7 @@ const TOOLS = [
   },
   {
     name: 'cuc_visitor',
-    description: '访客门户查询。action：my（预约到访本人的访客，可选 status、keyword、from、to、page、size、all）、pending（待审核）、show（预约详情，需要 id）、info（邀请权限与名额）。',
+    description: '访客门户查询。action：my（预约到访本人的访客，可选 status、keyword、from、to、page、size、all）、pending（待审核）、show（预约详情，需要 id）、info（邀请权限与名额）。访客姓名、手机号、证件号、车牌与被访人信息默认脱敏。',
     path: ['visitor'],
     actions: {
       my: {

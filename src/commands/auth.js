@@ -160,17 +160,13 @@ function statusPayload(session, result, profile) {
     valid: result.sso || anySiteUp(result),
     sso: result.sso,
     source: session.source,
-    username: session.username,
     updatedAt: session.updatedAt,
     timetable: result.timetable,
     card: result.card,
     lms: result.lms,
     activity: result.activity,
-    activityUser: result.activityUser,
     message: result.message,
-    messageUser: result.messageUser,
     visitor: result.visitor,
-    visitorInfo: result.visitorInfo,
     profile: profile,
     errors: result.errors
   };
@@ -235,4 +231,4 @@ async function handleStatus(flags) {
   printSessionErrors(result);
 }
 
-module.exports = { handleLogin, handleLogout, handleStatus };
+module.exports = { handleLogin, handleLogout, handleStatus, statusPayload };

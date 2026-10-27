@@ -2,6 +2,7 @@
 
 const { htmlToText } = require('../util');
 const { numberOrNull } = require('./common');
+const privacy = require('../privacy');
 
 const ACTIVITY_APP = 'https://apps.cuc.edu.cn';
 
@@ -72,7 +73,7 @@ function normalizeActivityDetail(row) {
   return Object.assign(normalizeActivity(r), {
     description: htmlToText(r.description),
     content: htmlToText(r.content),
-    contactPerson: r.contact_person || null,
+    contactPerson: privacy.displayName(r.contact_person),
     targetAudience: r.target_audience || null,
     cancelDeadlineHours: numberOrNull(r.cancel_deadline_hrs),
     requireCheckin: !!r.require_checkin,

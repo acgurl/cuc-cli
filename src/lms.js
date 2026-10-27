@@ -3,6 +3,7 @@
 const { HttpClient, isLoginHtml, tryParseJson, parseJsonBody } = require('./http');
 const { CUCError, CODES, authRequired } = require('./errors');
 const { isSsoUrl, decodeHtmlEntities, stripTags } = require('./util');
+const privacy = require('./privacy');
 
 const ORIGIN = 'https://courses.cuc.edu.cn';
 const LOGIN_URL = ORIGIN + '/login?next=/user/index';
@@ -51,7 +52,7 @@ function normalizeCourse(raw) {
     courseType: course.course_type === undefined ? null : course.course_type,
     compulsory: !!course.compulsory,
     department: course.department && course.department.name ? course.department.name : null,
-    instructors: (course.instructors || []).map(function (item) { return item.name; }).filter(Boolean),
+    instructors: (course.instructors || []).map(function (item) { return privacy.displayName(item.name); }).filter(Boolean),
     semester: {
       id: semester.id || null,
       code: textOrNull(semester.code),

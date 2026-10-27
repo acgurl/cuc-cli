@@ -138,8 +138,8 @@ test('学生信息：缺少 *_DISPLAY 字段时回退到名称字段', async fun
   };
   const profile = await client.profile();
   assert.deepEqual(profile, {
-    studentId: '209999999999',
-    name: '测试学生',
+    studentId: '2099******99',
+    name: '测***',
     college: '数据科学与智能媒体学院',
     major: '智能科学与技术',
     className: '2026智能科学与技术2班'

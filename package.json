@@ -2,13 +2,14 @@
   "name": "cuc-cli",
   "version": "0.1.0",
   "private": true,
-  "description": "中国传媒大学 i.cuc 命令行客户端：统一认证登录、课表、校园卡、活动、消息与访客门户查询，附带只读 HTTP 与 MCP 接口",
+  "description": "中国传媒大学 i.cuc 命令行客户端：统一认证登录、课表、教务、校园卡、活动、消息与访客门户查询，附带只读 HTTP 与 MCP 接口",
   "bin": {
     "cuc": "bin/cuc.js",
     "cuc-server": "bin/cuc-server.js"
   },
   "scripts": {
     "test": "node --test \"tests/*.test.js\" \"mcp/tests/*.test.js\"",
+    "check:pii": "node scripts/check-pii.js --all",
     "server": "node bin/cuc-server.js",
     "mcp": "node mcp/bin/cuc-mcp.js",
     "mcp:http": "node mcp/bin/cuc-mcp.js --http",

@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { CookieJar } = require('./cookies');
 const { CUCError, CODES } = require('./errors');
+const privacy = require('./privacy');
 
 function homeDir() {
   return process.env.CUC_CLI_HOME || path.join(os.homedir(), '.cuc-cli');
@@ -58,14 +59,34 @@ function loadSession() {
   if (!data || !Array.isArray(data.cookies) || !data.cookies.length) return null;
   const jar = CookieJar.fromJSON(data.cookies);
   if (!jar.cookies.length) return null;
+  const username = privacy.maskAccount(data.username);
+  const tokens = sanitizeTokens(data.tokens);
+  // 旧版本会话文件可能保存了完整学号/手机号和令牌用户名，加载时顺手回写脱敏值。
+  if (username !== (data.username || null) || JSON.stringify(tokens) !== JSON.stringify(data.tokens || null)) {
+    try {
+      writeJson(sessionPath(), Object.assign({}, data, { username: username, tokens: tokens }));
+    } catch (error) {
+      // 回写失败不应影响本次读取，下次保存会话时会再次脱敏。
+    }
+  }
   return {
     version: data.version || 1,
     source: data.source || 'unknown',
-    username: data.username || null,
+    username: username,
     updatedAt: data.updatedAt || null,
-    tokens: data.tokens || null,
+    tokens: tokens,
     jar: jar
   };
+}
+
+function sanitizeTokens(tokens) {
+  if (!tokens) return null;
+  const copy = Object.assign({}, tokens);
+  if (copy.activity && typeof copy.activity === 'object') {
+    copy.activity = Object.assign({}, copy.activity);
+    delete copy.activity.username;
+  }
+  return copy;
 }
 
 function saveSession(jar, options) {
@@ -73,9 +94,10 @@ function saveSession(jar, options) {
   const data = {
     version: 1,
     source: opts.source || 'password',
-    username: opts.username || null,
+    // 会话文件只需保留可识别的脱敏账号；完整学号/手机号留在 0600 的 config.json 供下次登录预填。
+    username: privacy.maskAccount(opts.username),
     updatedAt: new Date().toISOString(),
-    tokens: opts.tokens || null,
+    tokens: sanitizeTokens(opts.tokens),
     cookies: jar.toJSON()
   };
   writeJson(sessionPath(), data);

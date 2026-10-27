@@ -44,7 +44,7 @@ test('畅课课程字段归一化', function () {
   assert.equal(course.studentCount, 134);
   assert.equal(course.progress, 82.1);
   assert.equal(course.semester.name, '第1学期');
-  assert.deepEqual(course.instructors, ['张三', '李四']);
+  assert.deepEqual(course.instructors, ['张*', '李*']);
   assert.equal(course.department, '数据科学与智能媒体学院');
 });
 

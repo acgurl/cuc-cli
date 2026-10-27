@@ -13,6 +13,7 @@ const {
   normalizeActivityStats
 } = require('./normalize');
 const { pad2, isDateString, compact, collectPages } = require('./util');
+const privacy = require('./privacy');
 
 const PORTAL = APP + '/api/activity/portal/';
 const USER_INFO = APP + '/api/system/user/user_info/';
@@ -138,8 +139,8 @@ class ActivityClient extends AppsPortalClient {
     const json = await this.request('', null, { base: USER_INFO });
     const data = json.data || {};
     return {
-      username: data.username || null,
-      name: data.name || null,
+      username: privacy.displayAccount(data.username),
+      name: privacy.displayName(data.name),
       department: data.dept_info ? data.dept_info.dept_name : null
     };
   }

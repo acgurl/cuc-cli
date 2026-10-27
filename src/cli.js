@@ -1,9 +1,11 @@
 'use strict';
 
 const Out = require('./output');
+const privacy = require('./privacy');
 const { CUCError, CODES, exitCodeFor } = require('./errors');
 const { handleLogin, handleLogout, handleStatus } = require('./commands/auth');
 const { handleTimetable } = require('./commands/timetable');
+const { handleJw, JW_USAGE } = require('./commands/jw');
 const { handleCard } = require('./commands/card');
 const { handleActivity } = require('./commands/activity');
 const { handleMessage } = require('./commands/message');
@@ -71,6 +73,9 @@ function helpText() {
     '  cuc tt adjust [--term CODE] [--week N]   调课 / 停课 / 补课',
     '  cuc tt unscheduled [--term CODE]          未排课课程',
     '',
+    '教务（bkjw.cuc.edu.cn）',
+    ...JW_USAGE,
+    '',
     '校园卡',
     '  cuc card balance               余额与卡状态',
     '  cuc card bills [--months N] [--source auto|bills|tx]',
@@ -111,8 +116,9 @@ function helpText() {
     ...LIBRARY_USAGE,
     '',
     '通用选项',
-    '  --json                         输出原始 JSON',
+    '  --json                         输出 JSON（个人身份字段默认脱敏）',
     '  --no-color                     关闭颜色',
+    '  --show-pii                     在本地终端显示脱敏字段原文（HTTP/MCP 不生效）',
     '  -h, --help                     显示帮助',
     '  -v, --version                  显示版本',
     '',
@@ -121,6 +127,7 @@ function helpText() {
     '  CUC_USERNAME   登录用户名',
     '  CUC_PASSWORD   密码（非交互环境）',
     '  CUC_BROWSER    浏览器可执行文件路径',
+    '  CUC_SHOW_PII   设为 1 时在本地终端显示原文，等同 --show-pii',
     '',
     '学期代码格式：YYYY-YYYY-1 / YYYY-YYYY-2'
   ].join('\n') + '\n';
@@ -133,6 +140,7 @@ const COMMANDS = {
   status: function (positionals, flags) { return handleStatus(flags); },
   tt: function (positionals, flags) { return handleTimetable(positionals, flags); },
   timetable: function (positionals, flags) { return handleTimetable(positionals, flags); },
+  jw: function (positionals, flags) { return handleJw(positionals, flags); },
   card: function (positionals, flags) { return handleCard(positionals, flags); },
   activity: function (positionals, flags) { return handleActivity(positionals, flags); },
   act: function (positionals, flags) { return handleActivity(positionals, flags); },
@@ -179,10 +187,21 @@ function handleError(error) {
   process.exitCode = 1;
 }
 
+function truthy(value) {
+  return value === true || value === '1' || value === 'true';
+}
+
 async function main(argv) {
   try {
     const parsed = parseArgs(argv);
     Out.setColor(!!process.stdout.isTTY && !parsed.flags['no-color'] && !process.env.NO_COLOR);
+    // 原文只在本机终端生效；管道、HTTP 与 MCP 调用一律保持脱敏。
+    const wantsRaw = truthy(parsed.flags['show-pii']) || truthy(process.env.CUC_SHOW_PII);
+    const allowRaw = wantsRaw && !!process.stdout.isTTY;
+    privacy.setRaw(allowRaw);
+    if (wantsRaw && !allowRaw) {
+      Out.printWarning('--show-pii 只在本地终端生效，本次输出已保持脱敏');
+    }
     await dispatch(parsed);
   } catch (error) {
     handleError(error);

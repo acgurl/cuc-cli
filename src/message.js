@@ -4,6 +4,7 @@ const { HttpClient, isLoginHtml, parseJsonBody } = require('./http');
 const { CUCError, CODES, authRequired, upstreamMessage } = require('./errors');
 const { SSO } = require('./auth/cas');
 const { isSsoUrl, compact, buildQuery, collectPages, findInPages } = require('./util');
+const privacy = require('./privacy');
 const {
   normalizeMessageApp,
   normalizeMessage,
@@ -211,7 +212,7 @@ class MessageClient {
 
   async ping() {
     const user = await this.ensureLogin();
-    return { name: user.userName || null };
+    return { name: privacy.displayAccount(user.userName) };
   }
 }
 

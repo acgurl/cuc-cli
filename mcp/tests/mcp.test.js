@@ -11,11 +11,12 @@ test('工具列表覆盖全部只读命令', function () {
   const tools = listTools();
   assert.deepStrictEqual(
     tools.map(function (tool) { return tool.name; }),
-    ['cuc_status', 'cuc_timetable', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_request']
+    ['cuc_status', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_request']
   );
 
   const expected = {
     cuc_timetable: ['current', 'today', 'week', 'terms', 'periods', 'adjust', 'unscheduled'],
+    cuc_jw: ['exams', 'scores', 'progress', 'plan', 'profile'],
     cuc_card: ['balance', 'bills', 'tx', 'dict'],
     cuc_activity: ['list', 'home', 'show', 'categories', 'my', 'favorites', 'tickets', 'calendar'],
     cuc_message: ['list', 'show', 'apps'],
@@ -53,6 +54,21 @@ test('buildRequest 映射课表与校园卡参数', function () {
       path: '/card/tx',
       query: { from: '2026-10-01', to: '2026-10-24', type: 'consumption', page: 2, size: 10, all: true }
     }
+  );
+});
+
+test('buildRequest 映射教务参数', function () {
+  assert.deepStrictEqual(
+    buildRequest('cuc_jw', { action: 'exams', term: '2026-2027-1' }),
+    { path: '/jw/exams', query: { term: '2026-2027-1' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_jw', { action: 'plan', courses: true }),
+    { path: '/jw/plan', query: { courses: true } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_jw', { action: 'profile' }),
+    { path: '/jw/profile', query: {} }
   );
 });
 
@@ -183,7 +199,7 @@ test('initialize 回显协议版本并声明工具能力', async function () {
 test('tools/list 返回全部工具，ping 返回空结果', async function () {
   const handle = createMcp({ request: async function () { return {}; } });
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 10);
+  assert.strictEqual(list.result.tools.length, 11);
   const ping = await handle({ jsonrpc: '2.0', id: 3, method: 'ping' });
   assert.deepStrictEqual(ping.result, {});
 });

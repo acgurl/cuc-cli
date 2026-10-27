@@ -6,12 +6,13 @@ const { parseArgs } = require('../src/cli');
 const { formatMove, slotTime, slotPeriods, periodMap } = require('../src/commands/timetable');
 
 test('参数解析：位置参数、布尔开关、带值选项', function () {
-  const parsed = parseArgs(['tt', 'week', '--week', '7', '--json', '--term=2026-2027-1', '--all']);
+  const parsed = parseArgs(['tt', 'week', '--week', '7', '--json', '--term=2026-2027-1', '--all', '--show-pii']);
   assert.deepEqual(parsed.positionals, ['tt', 'week']);
   assert.equal(parsed.flags.week, '7');
   assert.equal(parsed.flags.json, true);
   assert.equal(parsed.flags.term, '2026-2027-1');
   assert.equal(parsed.flags.all, true);
+  assert.equal(parsed.flags['show-pii'], true);
 });
 
 test('短选项与密码 stdin', function () {

@@ -163,6 +163,8 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 | `cuc_library_book` | `search` / `show` | `keyword`、`field`、`page`、`size`、`id` |
 | `cuc_request` | - | `path`、`query`（高级用法，直接调用只读接口） |
 
+所有工具返回的个人身份字段（姓名、学号、手机号、证件号、车牌等）默认脱敏；`--show-pii` / `CUC_SHOW_PII` 只在本机终端生效，MCP 与 HTTP 接口不会返回原文。`cuc_status` 只返回会话可用性，不返回登录用户名。
+
 参数说明：
 
 - `cuc_activity` 的 `show`、`cuc_message` 的 `show`、`cuc_visitor` 的 `show` 必须传 `id`。

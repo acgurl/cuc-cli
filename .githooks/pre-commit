@@ -10,3 +10,6 @@ if printf '%s\n' "$staged" | grep -qE '\.js$|(^|/)package\.json$'; then
   echo "pre-commit: 运行 npm test"
   npm test
 fi
+
+echo "pre-commit: 扫描疑似个人信息"
+node scripts/check-pii.js

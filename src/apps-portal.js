@@ -86,7 +86,6 @@ async function acquireTokens(jar) {
   return {
     access: json.data.access,
     refresh: json.data.refresh || null,
-    username: json.data.username || null,
     obtainedAt: new Date().toISOString()
   };
 }

@@ -1,11 +1,11 @@
 # cuc-cli
 
-中国传媒大学 i.cuc 融合门户的**非官方**命令行客户端，覆盖课表、校园卡、活动平台、消息中心、访客门户、畅课（courses.cuc.edu.cn）与图书馆（ilib.cuc.edu.cn）查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
+中国传媒大学 i.cuc 融合门户的**非官方**命令行客户端，覆盖课表、教务、校园卡、活动平台、消息中心、访客门户、畅课（courses.cuc.edu.cn）与图书馆（ilib.cuc.edu.cn）查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
 
 - 零第三方依赖，要求 Node.js 22.4+
 - 两种登录：终端密码登录、独立浏览器网页登录（支持扫码 / 短信 / 滑块验证）
 - 全程只读：不包含挂失、改密、充值、报名、标记已读、审核等写操作
-- 支持表格输出与 `--json`
+- 支持表格输出与 `--json`，个人身份字段默认脱敏
 - 可选只读 HTTP 服务与 MCP 工具，供其他设备或 AI 客户端调用
 
 ## 免责声明
@@ -45,6 +45,11 @@ cuc login --web
 cuc status
 cuc tt today
 cuc tt week --week 7
+cuc jw exams
+cuc jw scores
+cuc jw progress
+cuc jw plan
+cuc jw profile
 cuc lms courses
 cuc lms todo
 cuc lms notices --size 10
@@ -113,7 +118,7 @@ cuc visitor info
 
 | 命令 | 说明 |
 | --- | --- |
-| `cuc tt current` | 当前学期、当前教学周、学生信息 |
+| `cuc tt current` | 当前学期、当前教学周、学生信息（默认脱敏） |
 | `cuc tt today [--date 2026-10-24]` | 指定日期（默认今天）的课程 |
 | `cuc tt week [--week N]` | 本周或指定周课程 |
 | `cuc tt week --all` | 整学期课程 |
@@ -123,6 +128,27 @@ cuc visitor info
 | `cuc tt unscheduled [--term CODE]` | 未排课课程 |
 
 学期代码格式为 `YYYY-YYYY-1` 或 `YYYY-YYYY-2`。
+
+### 教务
+
+对接 `bkjw.cuc.edu.cn` 本科教务管理系统，只读查询考试安排、成绩、学业完成度、培养方案与学籍信息。
+
+| 命令 | 说明 |
+| --- | --- |
+| `cuc jw exams [--term CODE]` | 已排考试与安排中的待排考试 |
+| `cuc jw scores [--term CODE]` | 成绩，默认全部学期；含学分、绩点与是否及格 |
+| `cuc jw progress` | 学业完成度：总学分要求、已修、本学期已选与各课组进度 |
+| `cuc jw plan [--courses]` | 培养方案课组与要求学分，`--courses` 附课程清单 |
+| `cuc jw profile` | 学籍信息；只输出脱敏后的学号、姓名与院系、专业、班级、年级 |
+
+```bash
+cuc jw exams --term 2026-2027-1
+cuc jw scores --json
+cuc jw progress
+cuc jw plan --courses
+```
+
+`--term` 不传时使用当前教务学期。成绩、考试与培养方案接口与应用角色绑定，遇到 403 时会自动选中「本科学生组」后重试；教务站点会话过期时同样会经统一认证静默重建。
 
 ### 畅课
 
@@ -179,7 +205,7 @@ cuc lib book show 01h0445426
 
 | 命令 | 说明 |
 | --- | --- |
-| `cuc card balance` | 余额、账户状态、有效期 |
+| `cuc card balance` | 余额、账户状态、有效期；持卡人姓名默认脱敏 |
 | `cuc card bills [--months N] [--source auto\|bills\|tx]` | 近 N 个月账单，默认 6；`auto` 在上游全为 0 时按消费流水汇总 |
 | `cuc card tx [选项]` | 个人流水；默认自动翻页获取全部 |
 | `cuc card dict [--names ...]` | 商户 / 站点 / 交易码字典 |
@@ -282,9 +308,9 @@ cuc msg show 1280635492644012 --msg-id 1280635492639744
 
 | 命令 | 说明 |
 | --- | --- |
-| `cuc visitor my [选项]` | 预约到访本人的访客记录，默认每页 10 条 |
-| `cuc visitor pending` | 待本人审核的访客预约 |
-| `cuc visitor show ID` | 单条访客预约详情，按 ID 在本人记录中查找 |
+| `cuc visitor my [选项]` | 预约到访本人的访客记录，默认每页 10 条；访客信息脱敏 |
+| `cuc visitor pending` | 待本人审核的访客预约；访客信息脱敏 |
+| `cuc visitor show ID` | 单条访客预约详情，按 ID 在本人记录中查找；访客与被访人信息脱敏 |
 | `cuc visitor info` | 邀请权限、车辆登记、每日/每月名额与团体/管理权限 |
 
 `cuc visit` 是 `cuc visitor` 的别名。
@@ -305,11 +331,11 @@ cuc visitor my --keyword 张 --from 2026-10-01 --to 2026-10-31
 cuc visitor show 2061549
 ```
 
-访客门户与活动平台共用 `apps.cuc.edu.cn` 的 JWT，登录时一并换取；旧会话缺失令牌时首次运行会自动补齐。手机号与证件号只输出脱敏值，邀请、审核、入校核验等写操作请使用网页。面向校外访客的 `/visitor` 入口使用微信公众号 OAuth，终端无法完成授权，因此 CLI 不包含访客侧的预约与入校凭证功能。
+访客门户与活动平台共用 `apps.cuc.edu.cn` 的 JWT，登录时一并换取；旧会话缺失令牌时首次运行会自动补齐。访客姓名、手机号、证件号、车牌以及被访人姓名/工号默认脱敏；邀请、审核、入校核验等写操作请使用网页。面向校外访客的 `/visitor` 入口使用微信公众号 OAuth，终端无法完成授权，因此 CLI 不包含访客侧的预约与入校凭证功能。
 
 ## JSON 输出
 
-所有查询命令都支持 `--json`，输出归一化后的结构，适合脚本处理：
+所有查询命令都支持 `--json`，输出归一化后的结构，适合脚本处理。姓名、学号、手机号、证件号、车牌、教师姓名等个人身份字段默认脱敏；只有在本机终端使用 `--show-pii`（或 `CUC_SHOW_PII=1`）才输出原文，HTTP 与 MCP 接口始终脱敏：
 
 ```bash
 cuc tt today --json
@@ -427,8 +453,10 @@ CUC_SERVER_KEY="<与 cuc-server 相同>" CUC_MCP_KEY="<随机字符串>" \
 - 会话保存在 `~/.cuc-cli/session.json`，包含 `sso` / `bkjw` / `pcard` / `i.cuc` / `identity.courses` / `courses` 的会话 Cookie 与活动平台 JWT，权限为 `0600`
 - 馆藏检索的 WAF Cookie 单独保存在 `~/.cuc-cli/opac.json`，不包含统一认证凭据，权限为 `0600`
 - 密码只在内存中使用，不写入配置或日志；`CUC_PASSWORD` 仅用于非交互场景
-- 配置保存在 `~/.cuc-cli/config.json`，只记录用户名等非敏感信息
-- `openid`、`idserial`、卡号、账号等字段只在内存中使用，不落盘、不输出；访客手机号与证件号只输出脱敏值
+- 姓名、学号、手机号、证件号、车牌、教师姓名等个人身份字段默认脱敏；`--show-pii` / `CUC_SHOW_PII=1` 只在本机终端生效，HTTP 与 MCP 接口会强制脱敏
+- `session.json` 只保存脱敏后的账号标识，活动平台令牌中的 `username` 不落盘；`config.json` 为下次登录预填保留完整用户名，文件权限为 `0600`
+- `openid`、`idserial`、卡号、账号等字段只在内存中使用，不落盘、不输出；访客姓名、手机号、证件号与车牌只输出脱敏值
+- 消息正文、活动/公告正文等自由文本按上游原文输出，无法做字段级脱敏；截图或转发前请自行复核
 
 可通过 `CUC_CLI_HOME` 改变数据目录，例如把会话放到临时目录：
 
@@ -445,6 +473,7 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 | `CUC_PASSWORD` | 密码，仅建议在受控的非交互环境使用 |
 | `CUC_BROWSER` | Edge / Chrome 可执行文件路径 |
 | `CUC_OPAC_AUTO_AUTH` | 设为 `0` 或 `false` 时关闭馆藏检索 WAF Cookie 的按需自动刷新 |
+| `CUC_SHOW_PII` | 设为 `1` 时在本机终端显示个人身份字段原文，等同 `--show-pii`；HTTP/MCP 不生效 |
 | `CUC_SERVER_KEY` | HTTP 服务的 API Key；未设置时 `cuc-server` 拒绝启动 |
 | `CUC_SERVER_HOST` | HTTP 监听地址，默认 `127.0.0.1` |
 | `CUC_SERVER_PORT` | HTTP 监听端口，默认 `8787` |
@@ -518,7 +547,7 @@ npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测
 
 pre-commit 钩子位于 `.githooks/pre-commit`，暂存了 `.js` 或 `package.json` 变更时运行 `npm test`，测试不通过则中止提交。
 
-测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/校园卡/畅课/活动/消息/访客/图书馆归一化、馆藏检索 OPAC 与 WAF Cookie、无头自动刷新与并发锁、活动令牌与日历范围、消息列表参数、CLI 参数解析、HTTP 服务鉴权与转发，以及 MCP 工具映射、协议处理与 HTTP/SSE 传输。
+测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/教务/校园卡/畅课/活动/消息/访客/图书馆归一化、馆藏检索 OPAC 与 WAF Cookie、无头自动刷新与并发锁、活动令牌与日历范围、消息列表参数、CLI 参数解析、HTTP 服务鉴权与转发，以及 MCP 工具映射、协议处理与 HTTP/SSE 传输。
 
 目录：
 
@@ -531,6 +560,8 @@ src/auth/cas.js         CAS 密码登录
 src/auth/browser.js     独立 Edge + CDP 网页登录
 src/auth/session.js     会话检查
 src/timetable.js        课表客户端
+src/bkjw.js             金智 jwapp 通用客户端（会话重建、应用角色）
+src/academic.js         教务客户端（考试/成绩/学业完成/培养方案/学籍）
 src/card.js             校园卡客户端
 src/activity.js         活动平台客户端（CAS 票据换 JWT）
 src/message.js          消息中心客户端（CAS 建立 i.cuc 会话）
@@ -540,7 +571,7 @@ src/library.js          图书馆客户端（ilib.cuc.edu.cn 公开只读接口�
 src/library-opac.js     馆藏检索客户端（lib.cuc.edu.cn 汇文 OPAC）
 src/opac-auth.js        馆藏检索 WAF Cookie 的无头刷新、验证与并发锁
 src/crypto.js           CAS / 校园卡加密
-src/normalize/          按域归一化（课表/校园卡/活动/消息/访客/图书馆）
+src/normalize/          按域归一化（课表/教务/校园卡/活动/消息/访客/图书馆）
 src/http.js             带 Cookie 的 HTTP 客户端
 src/cookies.js          CookieJar
 src/store.js            本地会话与配置

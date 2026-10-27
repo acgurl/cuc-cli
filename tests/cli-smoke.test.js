@@ -44,6 +44,10 @@ test('CLI 冒烟：版本、总帮助与子命令帮助', function () {
     assert.equal(timetable.code, 0);
     assert.match(timetable.stdout, /课表命令/);
 
+    const jw = run(['jw'], home);
+    assert.equal(jw.code, 0);
+    assert.match(jw.stdout, /教务命令/);
+
     const card = run(['card'], home);
     assert.equal(card.code, 0);
     assert.match(card.stdout, /校园卡命令/);

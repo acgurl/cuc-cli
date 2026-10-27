@@ -1,176 +1,22 @@
 'use strict';
 
-const { HttpClient, isLoginHtml, tryParseJson, parseJsonBody } = require('./http');
-const { CUCError, CODES, authRequired } = require('./errors');
-const { serviceLogin, serviceTarget } = require('./auth/refresh');
+const { BkjwClient, extractStudentId } = require('./bkjw');
+const { CUCError, CODES } = require('./errors');
 const Normalize = require('./normalize');
-const { isSsoUrl, todayLocal, weekdayOf, splitTerm } = require('./util');
+const { todayLocal, weekdayOf, splitTerm } = require('./util');
+const privacy = require('./privacy');
 
 const ORIGIN = 'https://bkjw.cuc.edu.cn';
 const BASE = ORIGIN + '/dtjwapp/sys/wdkb';
 const APP_URL = BASE + '/*default/index.do';
-const APP_CONFIG = ORIGIN + '/dtjwapp/sys/funauthapp/api/getAppConfig/';
-const APP_ROLE = ORIGIN + '/dtjwapp/sys/funauthapp/api/changeAppRole/wdkb/';
-const HEADERS = {
-  'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-  'X-Requested-With': 'XMLHttpRequest',
-  Accept: 'application/json, text/javascript, */*; q=0.01'
-};
 
-function extractStudentId(html) {
-  if (!html) return null;
-  const patterns = [
-    /["']?XH["']?\s*[:=]\s*["']?(\d{6,20})/i,
-    /["']?(?:userId|studentId|studentNo|studentCode)["']?\s*[:=]\s*["']?(\d{6,20})/i,
-    /学号[：:\s]*([0-9]{6,20})/,
-    /\b(20\d{10})\b/
-  ];
-  for (let i = 0; i < patterns.length; i++) {
-    const match = patterns[i].exec(html);
-    if (match && match[1]) return match[1];
-  }
-  return null;
-}
-
-function extractAppId(html) {
-  const match = /APPID\s*:\s*["'](\d+)["']/.exec(html || '');
-  return match ? match[1] : null;
-}
-
-class TimetableClient {
+class TimetableClient extends BkjwClient {
   constructor(jar, options) {
     const opts = options || {};
-    this.http = new HttpClient({ jar: jar });
-    this.onJarChange = opts.onJarChange || null;
+    super(jar, { app: 'wdkb', label: '课表接口', onJarChange: opts.onJarChange });
     this.currentTermCache = null;
     this.termListCache = null;
-    this.studentId = null;
     this.profileCache = null;
-    this.shellHtml = null;
-    this.rolePromise = null;
-    this.loginPromise = null;
-  }
-
-  async post(path, params, key, options) {
-    const opts = options || {};
-    try {
-      return await this.postOnce(path, params, key, opts);
-    } catch (error) {
-      // 站点会话过期但统一认证仍有效时，静默重建课表会话后重试一次。
-      if (!error || error.code !== CODES.AUTH_REQUIRED || opts.loginRetried) throw error;
-      await this.relogin(error.details && error.details.loginUrl);
-      return this.post(path, params, key, Object.assign({}, opts, { loginRetried: true, roleRetried: false }));
-    }
-  }
-
-  async postOnce(path, params, key, options) {
-    const opts = options || {};
-    const response = await this.http.request(BASE + path, {
-      method: 'POST',
-      headers: HEADERS,
-      body: new URLSearchParams(params || {}).toString(),
-      label: '课表接口'
-    });
-    if (response.status === 401) throw authRequired(APP_URL);
-    if (isSsoUrl(response.url)) throw authRequired(response.url);
-    // 应用角色未在当前会话中选中时，模块接口一律返回 403；选中角色会换发 _WEU，需重试。
-    if (response.status === 403) {
-      if (!opts.roleRetried) {
-        await this.ensureAppRole();
-        return this.post(path, params, key, Object.assign({}, opts, { roleRetried: true }));
-      }
-      throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口拒绝访问（HTTP 403），当前账号可能没有该功能的权限');
-    }
-    const text = await response.text();
-    const trimmed = text.trim();
-    if (trimmed.charAt(0) === '<') {
-      if (isLoginHtml(trimmed)) throw authRequired(response.url || APP_URL);
-      throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口返回了 HTML 页面');
-    }
-    const json = parseJsonBody(text, { label: '课表接口' });
-    if (json && json.loginURL) throw authRequired(json.loginURL);
-    if (!json || String(json.code) !== '0') {
-      const ext = json && json.datas && json.datas[key] && json.datas[key].extParams;
-      throw new CUCError(CODES.UPSTREAM_ERROR, (ext && ext.msg) || (json && json.msg) || '课表接口返回失败');
-    }
-    const data = json.datas && json.datas[key];
-    if (!data) throw new CUCError(CODES.UPSTREAM_ERROR, '课表接口返回结构异常');
-    if (data.extParams && data.extParams.code !== undefined && Number(data.extParams.code) !== 1) {
-      throw new CUCError(CODES.UPSTREAM_ERROR, data.extParams.msg || '课表接口返回失败');
-    }
-    return data;
-  }
-
-  async fetchShell() {
-    const page = await this.http.getPage(APP_URL, { label: '课表站点' });
-    if (page.status === 401 || page.status === 403 || isSsoUrl(page.url) || isLoginHtml(page.html)) {
-      throw authRequired(page.url);
-    }
-    const id = extractStudentId(page.html);
-    if (id) this.studentId = id;
-    this.shellHtml = page.html;
-    return page.html;
-  }
-
-  relogin(loginUrl) {
-    const self = this;
-    if (!this.loginPromise) {
-      this.loginPromise = this.doRelogin(loginUrl).finally(function () {
-        self.loginPromise = null;
-      });
-    }
-    return this.loginPromise;
-  }
-
-  async doRelogin(loginUrl) {
-    const jar = this.http.jar;
-    if (!jar) throw authRequired(APP_URL);
-    const target = serviceTarget(loginUrl, APP_URL);
-    // 丢掉课表自己的过期会话，让统一认证重新下发票据；SSO Cookie 保留。
-    jar.clear('bkjw.cuc.edu.cn');
-    this.rolePromise = null;
-    this.shellHtml = null;
-    const page = await serviceLogin(jar, target, { http: this.http, label: '课表重新登录' });
-    const id = extractStudentId(page.html);
-    if (id) this.studentId = id;
-    this.shellHtml = page.html;
-    if (this.onJarChange) this.onJarChange();
-  }
-
-  ensureAppRole() {
-    const self = this;
-    if (!this.rolePromise) {
-      this.rolePromise = this.selectAppRole().catch(function (error) {
-        self.rolePromise = null;
-        throw error;
-      });
-    }
-    return this.rolePromise;
-  }
-
-  async selectAppRole() {
-    const html = this.shellHtml || await this.fetchShell();
-    const appId = extractAppId(html);
-    if (!appId) return false;
-    const response = await this.http.request(APP_CONFIG + 'wdkb-' + appId + '.do', { label: '课表应用配置' });
-    const config = tryParseJson(await response.text());
-    if (config === undefined) return false;
-    const roles = config && config.HEADER && Array.isArray(config.HEADER.dropMenu) ? config.HEADER.dropMenu : [];
-    const role = roles.filter(function (item) { return item.active; })[0] || roles[0];
-    if (!role || !role.id) return false;
-    const body = new URLSearchParams({ selectedRoleId: role.id }).toString();
-    const selected = await this.http.request(APP_ROLE + role.id + '.do', {
-      method: 'POST',
-      headers: HEADERS,
-      body: body,
-      label: '课表应用角色'
-    });
-    const result = tryParseJson(await selected.text());
-    if (result === undefined) return false;
-    if (selected.status !== 200 || !result || !result.success) return false;
-    // 角色保存在换发的 _WEU cookie 里，不回写会话下次运行会重新 403。
-    if (this.onJarChange) this.onJarChange();
-    return true;
   }
 
   async currentTerm() {
@@ -232,15 +78,15 @@ class TimetableClient {
       const data = await this.post('/modules/xskcb/cxxsjbxx.do', { XH: id }, 'cxxsjbxx');
       const row = data.rows && data.rows[0];
       this.profileCache = {
-        studentId: (row && row.XH) || id,
-        name: (row && row.XM) || null,
+        studentId: privacy.displayStudentId((row && row.XH) || id),
+        name: privacy.displayName(row && row.XM),
         college: (row && (row.YXDM_DISPLAY || row.YXMC)) || null,
         major: (row && (row.ZYDM_DISPLAY || row.ZYMC)) || null,
         className: (row && (row.BJDM_DISPLAY || row.BJMC)) || null
       };
     } catch (error) {
       if (error && error.code === CODES.AUTH_REQUIRED) throw error;
-      this.profileCache = { studentId: id, name: null, college: null, major: null, className: null };
+      this.profileCache = { studentId: privacy.displayStudentId(id), name: null, college: null, major: null, className: null };
     }
     return this.profileCache;
   }

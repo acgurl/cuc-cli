@@ -46,6 +46,29 @@ test('损坏的配置文件给出明确错误', function () {
   });
 });
 
+test('旧会话文件中的明文账号与令牌用户名在加载时脱敏并回写', function () {
+  withHome(function () {
+    const jar = new CookieJar();
+    jar.add({ name: 'CASTGC', value: 'TGT', domain: 'sso.cuc.edu.cn', hostOnly: true, path: '/', secure: true, httpOnly: true, expires: null });
+    fs.writeFileSync(sessionPath(), JSON.stringify({
+      version: 1,
+      source: 'password',
+      username: '209999999999',
+      updatedAt: '2026-10-27T00:00:00.000Z',
+      tokens: { activity: { access: 'a', refresh: 'r', username: '209999999999' } },
+      cookies: jar.toJSON()
+    }), 'utf8');
+
+    const session = loadSession();
+    assert.equal(session.username, '2099******99');
+    assert.equal(session.tokens.activity.username, undefined);
+
+    const saved = JSON.parse(fs.readFileSync(sessionPath(), 'utf8'));
+    assert.equal(saved.username, '2099******99');
+    assert.equal(saved.tokens.activity.username, undefined);
+  });
+});
+
 test('馆藏检索 Cookie 独立保存与清除', function () {
   withHome(function () {
     assert.equal(loadOpacCookies(), null);

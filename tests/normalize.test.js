@@ -30,7 +30,7 @@ test('课表行归一化', function () {
     SKZC: '0000111111111111100',
     ZCMC: '5-17周',
     JASMC: '四十八教101',
-    SKJS: '教师甲,教师乙',
+    SKJS: '教师甲,教师乙丙',
     SKBJ: '智能1班,智能2班',
     ISTK: 0,
     SFZFXB: '01',
@@ -39,7 +39,7 @@ test('课表行归一化', function () {
   assert.equal(slot.displayName, '示例课程');
   assert.equal(slot.weekday, 1);
   assert.equal(slot.credits, 5);
-  assert.deepEqual(slot.teachers, ['教师甲', '教师乙']);
+  assert.deepEqual(slot.teachers, ['教**', '教***']);
   assert.equal(slot.isMinor, false);
   assert.equal(slot.weeks.length, 13);
 });
@@ -64,7 +64,7 @@ test('校园卡账户归一化为元并隐藏敏感字段', function () {
   assert.equal(account.balance, 42.5);
   assert.equal(account.status.label, '正常');
   assert.equal(account.validUntil, '2030-07-01');
-  assert.equal(account.holderName, '张三');
+  assert.equal(account.holderName, '张*');
   assert.equal(JSON.stringify(account).includes('SECRET'), false);
 });
 

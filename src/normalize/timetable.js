@@ -1,6 +1,7 @@
 'use strict';
 
 const { parseWeekBits, splitList, toNumber } = require('../util');
+const privacy = require('../privacy');
 
 const ADJUSTMENT_LABELS = {
   adjust: '调课',
@@ -56,7 +57,7 @@ function normalizeScheduleRow(row) {
     location: row.JASMC || null,
     campus: row.XXXQDM_DISPLAY || null,
     building: row.JXLDM_DISPLAY || null,
-    teachers: splitList(row.SKJS),
+    teachers: privacy.displayNames(splitList(row.SKJS)),
     classes: splitList(row.SKBJ),
     category: row.KCLBDM_DISPLAY || null,
     nature: row.KCXZDM_DISPLAY || null,
@@ -131,7 +132,7 @@ function normalizeAdjustment(row) {
       startPeriod: toNumber(row.KSJC),
       endPeriod: toNumber(row.JSJC),
       location: row.JASMC || null,
-      teachers: splitList(row.YSKJS)
+      teachers: privacy.displayNames(splitList(row.YSKJS))
     },
     to: {
       weekday: toNumber(row.XSKXQ),
@@ -140,7 +141,7 @@ function normalizeAdjustment(row) {
       startPeriod: toNumber(row.XKSJC),
       endPeriod: toNumber(row.XJSJC),
       location: row.XJASMC || null,
-      teachers: splitList(row.XSKJS)
+      teachers: privacy.displayNames(splitList(row.XSKJS))
     }
   };
 }
@@ -154,7 +155,7 @@ function normalizeUnscheduled(row) {
     credits: toNumber(row.XF),
     hours: toNumber(row.XS),
     weekText: row.SKZC || null,
-    teachers: splitList(row.SKJS),
+    teachers: privacy.displayNames(splitList(row.SKJS)),
     teachingClassId: row.JXBID || null
   };
 }

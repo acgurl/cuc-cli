@@ -32,6 +32,14 @@ test('buildArgv 把路径映射为命令、把查询参数映射为选项', func
     ['lms', 'course', '186957', '--json']
   );
   assert.deepStrictEqual(
+    buildArgv(url('/jw/exams?term=2026-2027-1')),
+    ['jw', 'exams', '--term', '2026-2027-1', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/jw/plan?courses=1')),
+    ['jw', 'plan', '--courses', '--json']
+  );
+  assert.deepStrictEqual(
     buildArgv(url('/lib/status')),
     ['lib', 'status', '--json']
   );
@@ -78,6 +86,8 @@ test('buildArgv 不暴露登录与交互式选项', function () {
   assert.throws(function () { buildArgv(url('/tt/today?web=1')); }, /非法选项/);
   assert.throws(function () { buildArgv(url('/tt/today?password-stdin=1')); }, /非法选项/);
   assert.throws(function () { buildArgv(url('/tt/today?user=123')); }, /非法选项/);
+  assert.throws(function () { buildArgv(url('/tt/today?show-pii=1')); }, /非法选项/);
+  assert.throws(function () { buildArgv(url('/status?show-pii=1')); }, /非法选项/);
 });
 
 test('buildArgv 拒绝非法路径与空选项值', function () {

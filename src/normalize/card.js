@@ -1,6 +1,7 @@
 'use strict';
 
 const { fenToYuan, fenSumToYuan, formatLocalTime } = require('../util');
+const privacy = require('../privacy');
 
 const STATUS_LABELS = {
   '1': '正常',
@@ -21,7 +22,7 @@ function normalizeAccount(resultData) {
   const statusCode = account.accstatus === undefined || account.accstatus === null ? '' : String(account.accstatus);
   const validUntil = (card && card.effectdate) || (qr && qr.effectdate) || null;
   return {
-    holderName: user.username || null,
+    holderName: privacy.displayName(user.username),
     balance: fenToYuan(account.balance),
     currency: 'CNY',
     status: {
