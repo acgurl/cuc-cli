@@ -2,16 +2,16 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { LmsClient, isActiveExam } = require('../src/lms');
 const {
-  LmsClient,
-  normalizeCourse,
-  normalizeActivity,
-  normalizeBulletin,
-  normalizeTodo,
-  isActiveExam,
+  normalizeLmsCourse: normalizeCourse,
+  normalizeLmsActivity: normalizeActivity,
+  normalizeLmsBulletin: normalizeBulletin,
+  normalizeLmsTodo: normalizeTodo,
   plainText
-} = require('../src/lms');
-const { resolveCourse, examStatus, mapLimit, formatWhen } = require('../src/commands/lms');
+} = require('../src/normalize/lms');
+const { resolveCourse, examStatus, formatWhen } = require('../src/commands/lms');
+const { mapLimit } = require('../src/util');
 
 function response(status, body, url) {
   return {
@@ -137,7 +137,7 @@ test('课程关键词解析：唯一匹配、无匹配与多匹配', async funct
     { id: 2, name: '2131010033-线性代数[08]', code: 'B' },
     { id: 3, name: '2131010036-高等数学（下）[08]', code: 'C' }
   ];
-  const client = { myCourses: async function () { return { courses: courses }; } };
+  const client = { allCourses: async function () { return courses; } };
   assert.equal(await resolveCourse(client, '1'), 1);
   assert.equal(await resolveCourse(client, '线性代数'), 2);
   assert.equal(await resolveCourse(client, 'B'), 2);

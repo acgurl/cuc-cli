@@ -1,12 +1,10 @@
 'use strict';
 
 const { CUCError, CODES } = require('./errors');
-const { AppsPortalClient } = require('./apps-portal');
-const { normalizeVisitorAppointment, normalizeVisitorInviteConfig } = require('./normalize');
+const { APP, APP_LOGIN, AppsPortalClient } = require('./apps-portal');
+const { normalizeVisitorAppointment, normalizeVisitorInviteConfig, VISITOR_STATUS_LABELS } = require('./normalize');
 const { collectPages, findInPages } = require('./util');
 
-const APP = 'https://apps.cuc.edu.cn';
-const APP_LOGIN = APP + '/login';
 const BASE = APP + '/api/visitor/';
 const MAX_PAGES = 100;
 const PAGE_SIZE = 10;
@@ -37,15 +35,7 @@ const STATUS_ALIASES = {
   expired: 'expired'
 };
 
-const STATUS_LABELS = {
-  0: '待审核',
-  1: '已通过',
-  2: '已拒绝',
-  3: '已取消',
-  4: '已入校',
-  5: '已离校',
-  6: '已过期'
-};
+const STATUS_LABELS = VISITOR_STATUS_LABELS;
 
 function resolveVisitorStatus(value) {
   if (value === undefined || value === null || value === '' || value === 'all') return null;
@@ -140,7 +130,7 @@ class VisitorClient extends AppsPortalClient {
 
   async find(id) {
     const key = String(id);
-    const found = await findInPages(async function (page) {
+    const found = await findInPages(async (page) => {
       const json = await this.request('my-visitors/', { page: page, limit: 50 });
       const data = json.data || {};
       return {
@@ -159,10 +149,6 @@ class VisitorClient extends AppsPortalClient {
 }
 
 module.exports = {
-  APP,
-  APP_LOGIN,
-  BASE,
-  STATUS_GROUPS,
   STATUS_LABELS,
   VisitorClient,
   resolveVisitorStatus

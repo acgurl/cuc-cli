@@ -1,53 +1,16 @@
 'use strict';
 
-const { BkjwClient, extractStudentId } = require('./bkjw');
-const { CUCError, CODES } = require('./errors');
+const { BkjwClient } = require('./bkjw');
+const { rethrowIfAuth } = require('./errors');
 const Normalize = require('./normalize');
 const { todayLocal, weekdayOf, splitTerm } = require('./util');
 const privacy = require('./privacy');
-
-const ORIGIN = 'https://bkjw.cuc.edu.cn';
-const BASE = ORIGIN + '/dtjwapp/sys/wdkb';
-const APP_URL = BASE + '/*default/index.do';
 
 class TimetableClient extends BkjwClient {
   constructor(jar, options) {
     const opts = options || {};
     super(jar, { app: 'wdkb', label: '课表接口', onJarChange: opts.onJarChange });
-    this.currentTermCache = null;
-    this.termListCache = null;
     this.profileCache = null;
-  }
-
-  async currentTerm() {
-    if (this.currentTermCache) return this.currentTermCache;
-    const data = await this.post('/modules/jshkcb/dqxnxq.do', {}, 'dqxnxq');
-    const row = data.rows && data.rows[0];
-    if (!row || !row.DM) throw new CUCError(CODES.UPSTREAM_ERROR, '无法获取当前学年学期');
-    this.currentTermCache = Normalize.normalizeTermRow(row);
-    return this.currentTermCache;
-  }
-
-  async termList() {
-    if (this.termListCache) return this.termListCache;
-    const data = await this.post('/modules/jshkcb/xnxqcx.do', { '*order': '-DM' }, 'xnxqcx');
-    this.termListCache = (data.rows || []).map(Normalize.normalizeTermRow);
-    return this.termListCache;
-  }
-
-  async resolveTerm(term) {
-    if (!term) return this.currentTerm();
-    const parts = splitTerm(term);
-    if (!parts) throw new CUCError(CODES.INVALID_PARAM, '学期代码格式应为 YYYY-YYYY-1 或 YYYY-YYYY-2');
-    let name = null;
-    try {
-      const list = await this.termList();
-      const row = list.find(function (item) { return item.code === term; });
-      if (row) name = row.name;
-    } catch (error) {
-      if (error && error.code === CODES.AUTH_REQUIRED) throw error;
-    }
-    return { code: term, name: name, academicYear: parts.xn, semester: Number(parts.xq) };
   }
 
   async weekFor(termCode, date) {
@@ -58,16 +21,6 @@ class TimetableClient extends BkjwClient {
       number: row && Number(row.ZC) > 0 ? Number(row.ZC) : 0,
       weekday: row && Number(row.XQJ) ? Number(row.XQJ) : weekdayOf(date)
     };
-  }
-
-  async resolveStudentId() {
-    if (this.studentId) return this.studentId;
-    try {
-      await this.fetchShell();
-    } catch (error) {
-      if (error && error.code === CODES.AUTH_REQUIRED) throw error;
-    }
-    return this.studentId;
   }
 
   async profile() {
@@ -85,7 +38,7 @@ class TimetableClient extends BkjwClient {
         className: (row && (row.BJDM_DISPLAY || row.BJMC)) || null
       };
     } catch (error) {
-      if (error && error.code === CODES.AUTH_REQUIRED) throw error;
+      rethrowIfAuth(error);
       this.profileCache = { studentId: privacy.displayStudentId(id), name: null, college: null, major: null, className: null };
     }
     return this.profileCache;
@@ -207,4 +160,4 @@ class TimetableClient extends BkjwClient {
   }
 }
 
-module.exports = { TimetableClient, extractStudentId, APP_URL };
+module.exports = { TimetableClient };

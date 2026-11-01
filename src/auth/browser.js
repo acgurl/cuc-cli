@@ -381,9 +381,7 @@ async function loginWithBrowser(options) {
 module.exports = {
   loginWithBrowser,
   captureSiteCookies,
-  findBrowser,
   isCampusCookie,
-  isHostCookie,
   hasLoginCookie,
   hasSiteCookie,
   toHostJar,

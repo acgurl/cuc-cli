@@ -55,10 +55,13 @@ async function establishLmsSession(jar) {
   }
 }
 
+// 三个站点会话互不依赖，并行建立；任一失败只告警，不影响登录结果。
 async function prepareLoginSession(result) {
-  const tokens = await activityTokensFor(result.jar);
-  await establishMessageSession(result.jar);
-  await establishLmsSession(result.jar);
+  const [tokens] = await Promise.all([
+    activityTokensFor(result.jar),
+    establishMessageSession(result.jar),
+    establishLmsSession(result.jar)
+  ]);
   return tokens ? { activity: tokens } : null;
 }
 

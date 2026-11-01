@@ -36,6 +36,11 @@ function networkError(error, label) {
   return new CUCError(CODES.UPSTREAM_ERROR, (label || '请求') + '失败：' + (error && error.message ? error.message : String(error)));
 }
 
+// 可选数据读取失败时降级，但统一认证失效必须向上抛出，提示用户重新登录。
+function rethrowIfAuth(error) {
+  if (error && error.code === CODES.AUTH_REQUIRED) throw error;
+}
+
 function upstreamMessage(message) {
   if (!message) return '';
   if (typeof message === 'string') return message;
@@ -55,4 +60,4 @@ function exitCodeFor(error) {
   return 1;
 }
 
-module.exports = { CUCError, CODES, authRequired, networkError, upstreamMessage, exitCodeFor };
+module.exports = { CUCError, CODES, authRequired, networkError, rethrowIfAuth, upstreamMessage, exitCodeFor };

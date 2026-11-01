@@ -4,7 +4,7 @@ const Out = require('../output');
 const { CUCError, CODES } = require('../errors');
 const { requireSession } = require('../auth/session');
 const { ActivityClient, resolveCalendarRange } = require('../activity');
-const { parseIntegerFlag, pageSummary, portalClientFor } = require('./helpers');
+const { parseIntegerFlag, requireId, pageSummary, portalClientFor, pickSubcommand } = require('./helpers');
 
 function activityHelpText() {
   return [
@@ -34,7 +34,7 @@ function printActivityTable(items) {
     ['ID', '开始时间', '状态', '分类', '标题', '地点', '名额'],
     items.map(function (item) {
       return [
-        item.id === null ? '-' : item.id,
+        Out.orDash(item.id),
         item.startTime || '-',
         (item.effectiveStatus && item.effectiveStatus.label) || '-',
         item.categoryName || '-',
@@ -52,7 +52,7 @@ function printActivityMiniTable(items) {
     ['ID', '开始时间', '状态', '标题', '地点'],
     items.map(function (item) {
       return [
-        item.id === null ? '-' : item.id,
+        Out.orDash(item.id),
         item.startTime || '-',
         (item.effectiveStatus && item.effectiveStatus.label) || '-',
         item.title || '-',
@@ -88,214 +88,202 @@ async function resolveActivityCategory(client, value) {
   return found.id;
 }
 
-async function handleActivity(positionals, flags) {
-  const sub = positionals[1];
-  if (!sub) {
-    process.stdout.write(activityHelpText());
-    return;
+async function listActivities(client, flags) {
+  const size = parseIntegerFlag(flags, 'size', 1, 50) || 12;
+  const page = parseIntegerFlag(flags, 'page', 1, 10000) || 1;
+  const time = flags.time;
+  if (time !== undefined && ['upcoming', 'ongoing', 'past'].indexOf(time) === -1) {
+    throw new CUCError(CODES.INVALID_PARAM, '--time 应为 upcoming、ongoing 或 past');
   }
-  const session = requireSession();
-  const client = portalClientFor(ActivityClient, session);
+  const category = await resolveActivityCategory(client, flags.category);
+  const data = await client.list({
+    search: flags.search,
+    category: category,
+    time: time,
+    semester: flags.semester,
+    page: page,
+    limit: size,
+    all: !!flags.all
+  });
+  if (flags.json) return Out.printJson(data);
 
-  if (sub === 'list') {
-    const size = parseIntegerFlag(flags, 'size', 1, 50) || 12;
-    const page = parseIntegerFlag(flags, 'page', 1, 10000) || 1;
-    const time = flags.time;
-    if (time !== undefined && ['upcoming', 'ongoing', 'past'].indexOf(time) === -1) {
-      throw new CUCError(CODES.INVALID_PARAM, '--time 应为 upcoming、ongoing 或 past');
-    }
-    const category = await resolveActivityCategory(client, flags.category);
-    const data = await client.list({
-      search: flags.search,
-      category: category,
-      time: time,
-      semester: flags.semester,
-      page: page,
-      limit: size,
-      all: !!flags.all
-    });
-    if (flags.json) return Out.printJson(data);
-
-    Out.printTitle('活动列表');
-    printActivityTable(data.items);
-    Out.printKeyValues(pageSummary(data, { totalPages: Math.ceil(data.total / size) || 0 }));
-    return;
-  }
-
-  if (sub === 'home') {
-    const data = await client.home();
-    if (flags.json) return Out.printJson(data);
-    Out.printTitle('活动平台');
-    Out.printKeyValues([
-      ['活动总数', String(data.stats.totalActivities === null ? '-' : data.stats.totalActivities)],
-      ['我的报名', String(data.stats.myRegistrations === null ? '-' : data.stats.myRegistrations)],
-      ['候补', String(data.stats.myWaitlist === null ? '-' : data.stats.myWaitlist)],
-      ['想看', String(data.stats.myFavorites === null ? '-' : data.stats.myFavorites)],
-      ['学分', String(data.stats.myCredits === null ? '-' : data.stats.myCredits)]
-    ]);
-    if (data.ongoing.length) {
-      Out.printSection('进行中');
-      printActivityMiniTable(data.ongoing);
-    }
-    if (data.upcoming.length) {
-      Out.printSection('即将开始');
-      printActivityMiniTable(data.upcoming);
-    }
-    if (data.featured.length) {
-      Out.printSection('推荐活动');
-      printActivityMiniTable(data.featured);
-    }
-    return;
-  }
-
-  if (sub === 'show' || sub === 'detail') {
-    const id = positionals[2] || flags.id;
-    if (!id || !/^\d+$/.test(String(id))) {
-      throw new CUCError(CODES.INVALID_PARAM, '请提供活动 ID，例如 cuc activity show 53');
-    }
-    const data = await client.detail(id);
-    if (flags.json) return Out.printJson(data);
-
-    Out.printTitle(data.title || ('活动 ' + id));
-    const pairs = [
-      ['分类', data.categoryName || '-'],
-      ['状态', (data.effectiveStatus && data.effectiveStatus.label) || '-'],
-      ['时间', [data.startTime, data.endTime].filter(Boolean).join(' ~ ') || '-'],
-      ['报名', [data.registrationStart, data.registrationEnd].filter(Boolean).join(' ~ ') || '-'],
-      ['地点', data.location || '-'],
-      ['名额', data.maxParticipants === null ? '-' : activitySlotText(data) + '（余 ' + (data.availableSlots === null ? '-' : data.availableSlots) + '）'],
-      ['组织方', data.organizer || '-'],
-      ['学分', data.hasCredit ? '有' : '无'],
-      ['标签', data.tags.length ? data.tags.join('、') : '-']
-    ];
-    if (data.myRegistrationStatus !== null) {
-      pairs.push(['我的报名', String(data.myRegistrationStatus)]);
-    }
-    pairs.push(['链接', data.url || '-']);
-    Out.printKeyValues(pairs);
-
-    if (data.sessions.length) {
-      Out.printSection('场次');
-      Out.printTable(
-        ['ID', '名称', '开始', '结束'],
-        data.sessions.map(function (item) {
-          return [item.id === null ? '-' : item.id, item.name || '-', item.startTime || '-', item.endTime || '-'];
-        }),
-        { aligns: ['right', 'left', 'left', 'left'] }
-      );
-    }
-    if (data.description && data.description !== data.content) {
-      Out.printSection('简介');
-      process.stdout.write(data.description + '\n');
-    }
-    if (data.content) {
-      Out.printSection('详情');
-      process.stdout.write(data.content + '\n');
-    }
-    return;
-  }
-
-  if (sub === 'categories') {
-    const items = await client.categories();
-    if (flags.json) return Out.printJson({ items: items });
-    Out.printTitle('活动分类');
-    Out.printTable(
-      ['ID', '名称', '代码'],
-      items.map(function (item) { return [item.id === null ? '-' : item.id, item.name || '-', item.code || '-']; }),
-      { aligns: ['right', 'left', 'left'] }
-    );
-    return;
-  }
-
-  if (sub === 'my') {
-    const status = flags.status || 'registered';
-    const labels = { registered: '已报名', waitlist: '候补', completed: '已参加', all: '全部' };
-    if (!labels[status]) {
-      throw new CUCError(CODES.INVALID_PARAM, '--status 应为 registered、waitlist、completed 或 all');
-    }
-    const page = parseIntegerFlag(flags, 'page', 1, 10000);
-    const pageSize = parseIntegerFlag(flags, 'size', 1, 50);
-    const data = await client.registrations({ status: status, page: page, pageSize: pageSize });
-    if (flags.json) return Out.printJson(data);
-
-    Out.printTitle('我的活动 · ' + labels[status]);
-    Out.printTable(
-      ['报名ID', '活动ID', '状态', '报名时间', '活动时间', '标题', '地点'],
-      data.items.map(function (item) {
-        return [
-          item.id === null ? '-' : item.id,
-          item.activityId === null ? '-' : item.activityId,
-          item.statusLabel || '-',
-          item.registeredAt || '-',
-          item.startTime || '-',
-          item.title || '-',
-          item.location || '-'
-        ];
-      }),
-      { aligns: ['right', 'right', 'left', 'left', 'left', 'left', 'left'] }
-    );
-    const summary = data.page ? pageSummary(data) : [['总数', String(data.total)]];
-    Out.printKeyValues(summary);
-    return;
-  }
-
-  if (sub === 'favorites') {
-    const data = await client.favorites();
-    if (flags.json) return Out.printJson(data);
-    Out.printTitle('想看');
-    Out.printTable(
-      ['活动ID', '开始时间', '分类', '标题', '地点'],
-      data.items.map(function (item) {
-        return [
-          item.id === null ? '-' : item.id,
-          item.startTime || '-',
-          item.categoryName || '-',
-          item.title || '-',
-          item.location || '-'
-        ];
-      }),
-      { aligns: ['right', 'left', 'left', 'left', 'left'] }
-    );
-    Out.printKeyValues([['总数', String(data.total)]]);
-    return;
-  }
-
-  if (sub === 'tickets') {
-    const data = await client.tickets();
-    if (flags.json) return Out.printJson(data);
-    Out.printTitle('我的票券');
-    Out.printTable(
-      ['票号', '活动', '时间', '地点'],
-      data.items.map(function (item) {
-        return [item.ticketNo || '-', item.title || '-', item.startTime || '-', item.location || '-'];
-      })
-    );
-    Out.printKeyValues([['总数', String(data.total)]]);
-    return;
-  }
-
-  if (sub === 'calendar') {
-    const range = resolveCalendarRange({ month: flags.month, start: flags.start, end: flags.end });
-    const data = await client.calendar(range);
-    if (flags.json) return Out.printJson(data);
-    Out.printTitle('活动日历 · ' + data.startDate + ' ~ ' + data.endDate);
-    Out.printTable(
-      ['日期', '时间', '标题', '地点', '分类'],
-      data.items.map(function (item) {
-        return [
-          item.startTime ? item.startTime.slice(0, 10) : '-',
-          calendarTimeText(item),
-          item.title || '-',
-          item.location || '-',
-          item.categoryName || '-'
-        ];
-      })
-    );
-    Out.printKeyValues([['总数', String(data.total)]]);
-    return;
-  }
-
-  throw new CUCError(CODES.INVALID_PARAM, '未知活动命令：' + sub);
+  Out.printTitle('活动列表');
+  printActivityTable(data.items);
+  Out.printKeyValues(pageSummary(data, { totalPages: Math.ceil(data.total / size) || 0 }));
 }
 
-module.exports = { handleActivity, activityHelpText, activitySlotText, calendarTimeText };
+async function home(client, flags) {
+  const data = await client.home();
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle('活动平台');
+  Out.printKeyValues([
+    ['活动总数', Out.orDash(data.stats.totalActivities)],
+    ['我的报名', Out.orDash(data.stats.myRegistrations)],
+    ['候补', Out.orDash(data.stats.myWaitlist)],
+    ['想看', Out.orDash(data.stats.myFavorites)],
+    ['学分', Out.orDash(data.stats.myCredits)]
+  ]);
+  [['进行中', data.ongoing], ['即将开始', data.upcoming], ['推荐活动', data.featured]].forEach(function (section) {
+    if (!section[1].length) return;
+    Out.printSection(section[0]);
+    printActivityMiniTable(section[1]);
+  });
+}
+
+async function showActivity(client, flags, positionals) {
+  const id = requireId(positionals, flags, '请提供活动 ID，例如 cuc activity show 53', /^\d+$/);
+  const data = await client.detail(id);
+  if (flags.json) return Out.printJson(data);
+
+  Out.printTitle(data.title || ('活动 ' + id));
+  const pairs = [
+    ['分类', data.categoryName || '-'],
+    ['状态', (data.effectiveStatus && data.effectiveStatus.label) || '-'],
+    ['时间', [data.startTime, data.endTime].filter(Boolean).join(' ~ ') || '-'],
+    ['报名', [data.registrationStart, data.registrationEnd].filter(Boolean).join(' ~ ') || '-'],
+    ['地点', data.location || '-'],
+    ['名额', data.maxParticipants === null ? '-' : activitySlotText(data) + '（余 ' + Out.orDash(data.availableSlots) + '）'],
+    ['组织方', data.organizer || '-'],
+    ['学分', data.hasCredit ? '有' : '无'],
+    ['标签', data.tags.length ? data.tags.join('、') : '-']
+  ];
+  if (data.myRegistrationStatus !== null) {
+    pairs.push(['我的报名', String(data.myRegistrationStatus)]);
+  }
+  pairs.push(['链接', data.url || '-']);
+  Out.printKeyValues(pairs);
+
+  if (data.sessions.length) {
+    Out.printSection('场次');
+    Out.printTable(
+      ['ID', '名称', '开始', '结束'],
+      data.sessions.map(function (item) {
+        return [Out.orDash(item.id), item.name || '-', item.startTime || '-', item.endTime || '-'];
+      }),
+      { aligns: ['right', 'left', 'left', 'left'] }
+    );
+  }
+  if (data.description && data.description !== data.content) {
+    Out.printSection('简介');
+    process.stdout.write(data.description + '\n');
+  }
+  if (data.content) {
+    Out.printSection('详情');
+    process.stdout.write(data.content + '\n');
+  }
+}
+
+async function listCategories(client, flags) {
+  const items = await client.categories();
+  if (flags.json) return Out.printJson({ items: items });
+  Out.printTitle('活动分类');
+  Out.printTable(
+    ['ID', '名称', '代码'],
+    items.map(function (item) { return [Out.orDash(item.id), item.name || '-', item.code || '-']; }),
+    { aligns: ['right', 'left', 'left'] }
+  );
+}
+
+async function myRegistrations(client, flags) {
+  const status = flags.status || 'registered';
+  const labels = { registered: '已报名', waitlist: '候补', completed: '已参加', all: '全部' };
+  if (!labels[status]) {
+    throw new CUCError(CODES.INVALID_PARAM, '--status 应为 registered、waitlist、completed 或 all');
+  }
+  const page = parseIntegerFlag(flags, 'page', 1, 10000);
+  const pageSize = parseIntegerFlag(flags, 'size', 1, 50);
+  const data = await client.registrations({ status: status, page: page, pageSize: pageSize });
+  if (flags.json) return Out.printJson(data);
+
+  Out.printTitle('我的活动 · ' + labels[status]);
+  Out.printTable(
+    ['报名ID', '活动ID', '状态', '报名时间', '活动时间', '标题', '地点'],
+    data.items.map(function (item) {
+      return [
+        Out.orDash(item.id),
+        Out.orDash(item.activityId),
+        item.statusLabel || '-',
+        item.registeredAt || '-',
+        item.startTime || '-',
+        item.title || '-',
+        item.location || '-'
+      ];
+    }),
+    { aligns: ['right', 'right', 'left', 'left', 'left', 'left', 'left'] }
+  );
+  const summary = data.page ? pageSummary(data) : [['总数', String(data.total)]];
+  Out.printKeyValues(summary);
+}
+
+async function favorites(client, flags) {
+  const data = await client.favorites();
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle('想看');
+  Out.printTable(
+    ['活动ID', '开始时间', '分类', '标题', '地点'],
+    data.items.map(function (item) {
+      return [
+        Out.orDash(item.id),
+        item.startTime || '-',
+        item.categoryName || '-',
+        item.title || '-',
+        item.location || '-'
+      ];
+    }),
+    { aligns: ['right', 'left', 'left', 'left', 'left'] }
+  );
+  Out.printKeyValues([['总数', String(data.total)]]);
+}
+
+async function tickets(client, flags) {
+  const data = await client.tickets();
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle('我的票券');
+  Out.printTable(
+    ['票号', '活动', '时间', '地点'],
+    data.items.map(function (item) {
+      return [item.ticketNo || '-', item.title || '-', item.startTime || '-', item.location || '-'];
+    })
+  );
+  Out.printKeyValues([['总数', String(data.total)]]);
+}
+
+async function calendar(client, flags) {
+  const range = resolveCalendarRange({ month: flags.month, start: flags.start, end: flags.end });
+  const data = await client.calendar(range);
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle('活动日历 · ' + data.startDate + ' ~ ' + data.endDate);
+  Out.printTable(
+    ['日期', '时间', '标题', '地点', '分类'],
+    data.items.map(function (item) {
+      return [
+        item.startTime ? item.startTime.slice(0, 10) : '-',
+        calendarTimeText(item),
+        item.title || '-',
+        item.location || '-',
+        item.categoryName || '-'
+      ];
+    })
+  );
+  Out.printKeyValues([['总数', String(data.total)]]);
+}
+
+const SUBCOMMANDS = {
+  list: listActivities,
+  home: home,
+  show: showActivity,
+  detail: showActivity,
+  categories: listCategories,
+  my: myRegistrations,
+  favorites: favorites,
+  tickets: tickets,
+  calendar: calendar
+};
+
+async function handleActivity(positionals, flags) {
+  const run = pickSubcommand(positionals, SUBCOMMANDS, activityHelpText, '活动');
+  if (!run) return;
+  return run(portalClientFor(ActivityClient, requireSession()), flags, positionals);
+}
+
+module.exports = { handleActivity, activitySlotText, calendarTimeText };

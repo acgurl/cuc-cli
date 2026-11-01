@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseLoginPage, extractLoginError } = require('../src/auth/cas');
 const { extractOpenid, extractIdserial, extractPublicKey, extractTypeOptions, isCardLoginHtml } = require('../src/card');
-const { extractStudentId } = require('../src/timetable');
+const { extractStudentId } = require('../src/bkjw');
 const { isLoginHtml } = require('../src/http');
 const { hasLoginCookie, hasSiteCookie, isCampusCookie, __test } = require('../src/auth/browser');
 

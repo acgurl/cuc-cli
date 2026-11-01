@@ -11,4 +11,11 @@ function stringOrNull(value) {
   return String(value);
 }
 
-module.exports = { numberOrNull, stringOrNull };
+// 与 stringOrNull 不同：先去掉首尾空白，纯空白视为缺失。
+function textOrNull(value) {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  return text || null;
+}
+
+module.exports = { numberOrNull, stringOrNull, textOrNull };

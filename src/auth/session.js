@@ -66,52 +66,43 @@ async function inspectSession(session) {
     tokens: session.tokens || null
   };
 
-  // 统一认证是所有站点会话的唯一来源；它失效时各站点只能依赖缓存。
-  await probe(result, 'sso', function () { return ssoAlive(jar); });
-
-  await probe(result, 'timetable', async function () {
-    // 只探测外壳页会漏掉模块接口 403，必须调用一次真实接口。
-    const term = await new TimetableClient(jar).currentTerm();
-    return !!(term && term.code);
-  });
-
-  await probe(result, 'card', async function () {
-    const page = await http.getPage(PCARD_LOGIN, { label: '校园卡站点' });
-    return !isSsoUrl(page.url) && !isLoginHtml(page.html);
-  });
-
-  await probe(result, 'lms', function () {
-    return new LmsClient(jar).ping();
-  });
-
   let appTokens = session.tokens && session.tokens.activity ? session.tokens.activity : null;
-
-  await probeUser(result, 'activity', 'activityUser', async function () {
-    const client = new ActivityClient({
+  function portalClient(Client) {
+    return new Client({
       jar: jar,
       tokens: appTokens,
       onTokens: function (tokens) { appTokens = tokens; }
     });
-    return client.ping();
-  });
+  }
 
-  await probeUser(result, 'visitor', 'visitorInfo', async function () {
-    const client = new VisitorClient({
-      jar: jar,
-      tokens: appTokens,
-      onTokens: function (tokens) { appTokens = tokens; }
-    });
-    return client.ping();
-  });
+  // 各站点探测互不依赖，并行执行；活动平台与访客门户共用 JWT，按顺序探测以复用刷新后的令牌。
+  await Promise.all([
+    // 统一认证是所有站点会话的唯一来源；它失效时各站点只能依赖缓存。
+    probe(result, 'sso', function () { return ssoAlive(jar); }),
+    probe(result, 'timetable', async function () {
+      // 只探测外壳页会漏掉模块接口 403，必须调用一次真实接口。
+      const term = await new TimetableClient(jar).currentTerm();
+      return !!(term && term.code);
+    }),
+    probe(result, 'card', async function () {
+      const page = await http.getPage(PCARD_LOGIN, { label: '校园卡站点' });
+      return !isSsoUrl(page.url) && !isLoginHtml(page.html);
+    }),
+    probe(result, 'lms', function () {
+      return new LmsClient(jar).ping();
+    }),
+    (async function () {
+      await probeUser(result, 'activity', 'activityUser', function () { return portalClient(ActivityClient).ping(); });
+      await probeUser(result, 'visitor', 'visitorInfo', function () { return portalClient(VisitorClient).ping(); });
+    })(),
+    probeUser(result, 'message', 'messageUser', function () {
+      return new MessageClient({ jar: jar }).ping();
+    })
+  ]);
 
   if (appTokens) {
     result.tokens = Object.assign({}, session.tokens || {}, { activity: appTokens });
   }
-
-  await probeUser(result, 'message', 'messageUser', async function () {
-    const client = new MessageClient({ jar: jar });
-    return client.ping();
-  });
 
   return result;
 }

@@ -30,6 +30,13 @@ function addDays(dateStr, delta) {
   return formatDateLocal(d);
 }
 
+// month 为 1-12；返回该月首末日期（YYYY-MM-DD）。
+function monthBounds(year, month) {
+  const lastDay = new Date(year, month, 0).getDate();
+  const prefix = year + '-' + pad2(month) + '-';
+  return { startDate: prefix + '01', endDate: prefix + pad2(lastDay) };
+}
+
 function lastMonths(count) {
   const months = [];
   const d = new Date();
@@ -204,6 +211,22 @@ async function collectPages(fetchPage, options) {
   return { total: total || items.length, pages: pages, items: items };
 }
 
+// 以固定并发度依次处理 items，结果顺序与输入一致。
+function mapLimit(items, limit, fn) {
+  const list = items || [];
+  const results = new Array(list.length);
+  let next = 0;
+  const workers = Math.min(Math.max(1, limit || 1), list.length || 1);
+  async function worker() {
+    while (true) {
+      const index = next++;
+      if (index >= list.length) return;
+      results[index] = await fn(list[index], index);
+    }
+  }
+  return Promise.all(Array.from({ length: workers }, worker)).then(function () { return results; });
+}
+
 async function findInPages(fetchPage, predicate, options) {
   const opts = options || {};
   const maxPages = opts.maxPages || 100;
@@ -218,12 +241,10 @@ async function findInPages(fetchPage, predicate, options) {
 }
 
 module.exports = {
-  WEEKDAY_NAMES,
-  pad2,
-  formatDateLocal,
   todayLocal,
   weekdayOf,
   addDays,
+  monthBounds,
   lastMonths,
   splitTerm,
   parseWeekBits,
@@ -244,5 +265,6 @@ module.exports = {
   compact,
   buildQuery,
   collectPages,
+  mapLimit,
   findInPages
 };

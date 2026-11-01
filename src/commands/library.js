@@ -372,7 +372,6 @@ async function handleLibrary(positionals, flags) {
 
 module.exports = {
   handleLibrary,
-  libraryHelpText,
   LIBRARY_USAGE,
   ratioText,
   listText,

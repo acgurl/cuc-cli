@@ -1,10 +1,10 @@
 'use strict';
 
 const { BkjwClient } = require('./bkjw');
-const { CUCError, CODES } = require('./errors');
+const { CUCError, CODES, rethrowIfAuth } = require('./errors');
 const Normalize = require('./normalize');
 const { numberOrNull } = require('./normalize/common');
-const { splitTerm } = require('./util');
+const { mapLimit } = require('./util');
 
 const APP = {
   term: 'wdkb',
@@ -23,45 +23,12 @@ const PREFIX = {
   profile: '/modules/xsxxbgsq'
 };
 
-function mapLimit(items, limit, fn) {
-  const list = items || [];
-  const results = new Array(list.length);
-  let next = 0;
-  const workers = Math.min(Math.max(1, limit || 1), list.length || 1);
-  async function worker() {
-    while (true) {
-      const index = next++;
-      if (index >= list.length) return;
-      results[index] = await fn(list[index], index);
-    }
-  }
-  return Promise.all(Array.from({ length: workers }, worker)).then(function () { return results; });
-}
-
 class AcademicClient extends BkjwClient {
   constructor(jar, options) {
     const opts = options || {};
     super(jar, { app: APP.term, label: '教务接口', onJarChange: opts.onJarChange });
-    this.currentTermCache = null;
-    this.termListCache = null;
     this.planCache = null;
     this.planStudentId = null;
-  }
-
-  async currentTerm() {
-    if (this.currentTermCache) return this.currentTermCache;
-    const data = await this.postApp(APP.term, '/modules/jshkcb/dqxnxq.do', {}, 'dqxnxq');
-    const row = data.rows && data.rows[0];
-    if (!row || !row.DM) throw new CUCError(CODES.UPSTREAM_ERROR, '无法获取当前学年学期');
-    this.currentTermCache = Normalize.normalizeTermRow(row);
-    return this.currentTermCache;
-  }
-
-  async termList() {
-    if (this.termListCache) return this.termListCache;
-    const data = await this.postApp(APP.term, '/modules/jshkcb/xnxqcx.do', { '*order': '-DM' }, 'xnxqcx');
-    this.termListCache = (data.rows || []).map(Normalize.normalizeTermRow);
-    return this.termListCache;
   }
 
   async termNames() {
@@ -71,24 +38,9 @@ class AcademicClient extends BkjwClient {
       for (let i = 0; i < list.length; i++) map[list[i].code] = list[i].name;
       return map;
     } catch (error) {
-      if (error && error.code === CODES.AUTH_REQUIRED) throw error;
+      rethrowIfAuth(error);
       return {};
     }
-  }
-
-  async resolveTerm(term) {
-    if (!term) return this.currentTerm();
-    const parts = splitTerm(term);
-    if (!parts) throw new CUCError(CODES.INVALID_PARAM, '学期代码格式应为 YYYY-YYYY-1 或 YYYY-YYYY-2');
-    let name = null;
-    try {
-      const list = await this.termList();
-      const row = list.find(function (item) { return item.code === term; });
-      if (row) name = row.name;
-    } catch (error) {
-      if (error && error.code === CODES.AUTH_REQUIRED) throw error;
-    }
-    return { code: term, name: name, academicYear: parts.xn, semester: Number(parts.xq) };
   }
 
   async fetchAll(app, path, key, params, pageSize) {
@@ -116,7 +68,7 @@ class AcademicClient extends BkjwClient {
       this.postApp(APP.exams, '/WdksapController/cxxsksap.do', { requestParamStr: order }, 'cxxsksap'),
       this.fetchAll(APP.exams, PREFIX.exams + '/cxwapdksrw.do', 'cxwapdksrw', { XNXQDM: term.code }, 100),
       this.postApp(APP.exams, PREFIX.exams + '/cxwapdksrwtj.do', { XNXQDM: term.code }, 'cxwapdksrwtj').catch(function (error) {
-        if (error && error.code === CODES.AUTH_REQUIRED) throw error;
+        rethrowIfAuth(error);
         return null;
       })
     ]);
@@ -170,7 +122,6 @@ class AcademicClient extends BkjwClient {
   }
 
   async progress() {
-    const self = this;
     const plan = await this.resolvePlan();
     const term = await this.currentTerm();
     const studentId = this.planStudentId || await this.resolveStudentId();
@@ -184,7 +135,7 @@ class AcademicClient extends BkjwClient {
     const results = await Promise.all([
       this.postApp(APP.progress, PREFIX.progress + '/cxscfakz.do', base, 'cxscfakz'),
       this.postApp(APP.progress, PREFIX.progress + '/cxfakzyxxfgj.do', base, 'cxfakzyxxfgj').catch(function (error) {
-        if (error && error.code === CODES.AUTH_REQUIRED) throw error;
+        rethrowIfAuth(error);
         return null;
       })
     ]);
@@ -195,22 +146,15 @@ class AcademicClient extends BkjwClient {
       selectedCredits = groups.reduce(function (sum, group) { return sum + (group.selectedCredits || 0); }, 0);
     }
     // 课组自身的已选学分来自逐组统计接口，cxscfakz 返回的 XKXF 恒为 0。
-    await mapLimit(groups, 4, async function (group) {
+    await mapLimit(groups, 4, async (group) => {
       if (!group.code || !group.typeCode) return group;
       try {
-        const detail = await self.postApp(APP.progress, PREFIX.progress + '/cxfakzyxxfgj.do', {
-          KZLXDM: group.typeCode,
-          KZH: group.code,
-          XH: base.XH,
-          PYFADM: base.PYFADM,
-          BYNJDM: base.BYNJDM,
-          SCLBDM: base.SCLBDM,
-          XNXQDM: base.XNXQDM
-        }, 'cxfakzyxxfgj');
+        const detail = await this.postApp(APP.progress, PREFIX.progress + '/cxfakzyxxfgj.do',
+          Object.assign({ KZLXDM: group.typeCode, KZH: group.code }, base), 'cxfakzyxxfgj');
         const row = detail.rows && detail.rows[0];
         if (row && numberOrNull(row.XKXF) !== null) group.selectedCredits = numberOrNull(row.XKXF);
       } catch (error) {
-        if (error && error.code === CODES.AUTH_REQUIRED) throw error;
+        rethrowIfAuth(error);
       }
       group.status = group.passed ? '已完成' : ((group.earnedCredits || 0) + (group.selectedCredits || 0) > 0 ? '进行中' : '未开始');
       return group;
@@ -257,4 +201,4 @@ class AcademicClient extends BkjwClient {
   }
 }
 
-module.exports = { AcademicClient, APP, PREFIX };
+module.exports = { AcademicClient };

@@ -101,9 +101,7 @@ function normalizeMessageDetail(row) {
 }
 
 module.exports = {
-  MESSAGE_SEND_TYPE_LABELS,
   normalizeMessageApp,
   normalizeMessage,
-  normalizeMessageAttachment,
   normalizeMessageDetail
 };

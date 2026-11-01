@@ -355,9 +355,6 @@ function buildRequest(name, args) {
 
 module.exports = {
   VERSION,
-  PARAMS,
-  TOOLS,
   listTools,
-  buildSchema,
   buildRequest
 };

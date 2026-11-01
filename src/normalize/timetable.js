@@ -184,7 +184,6 @@ function normalizePeriods(jcRows, sectionRows, configRow) {
 module.exports = {
   normalizeTermRow,
   normalizePeriodRow,
-  normalizeSectionRow,
   normalizeScheduleRow,
   compareSlots,
   dedupeSlots,

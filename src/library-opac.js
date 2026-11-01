@@ -168,10 +168,8 @@ class OpacClient {
 
 module.exports = {
   OpacClient,
-  SEARCH_PAGE,
   SEARCH_URL,
   FIELD_MAP,
   AUTH_MESSAGE,
-  opacAuthRequired,
   looksLikeChallenge
 };

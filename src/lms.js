@@ -2,174 +2,30 @@
 
 const { HttpClient, isLoginHtml, tryParseJson, parseJsonBody } = require('./http');
 const { CUCError, CODES, authRequired } = require('./errors');
-const { isSsoUrl, decodeHtmlEntities, stripTags } = require('./util');
-const privacy = require('./privacy');
+const { isSsoUrl } = require('./util');
+const { textOrNull } = require('./normalize/common');
+const {
+  normalizeLmsCourse,
+  normalizeLmsSemester,
+  normalizeLmsModule,
+  normalizeLmsTodo,
+  normalizeLmsBulletin,
+  normalizeLmsActivity,
+  normalizeLmsExam,
+  normalizeLmsScore,
+  normalizeLmsScoreItem,
+  normalizeLmsScoreGroup,
+  normalizeLmsVideoScore,
+  normalizeLmsPublicCourse
+} = require('./normalize/lms');
 
 const ORIGIN = 'https://courses.cuc.edu.cn';
 const LOGIN_URL = ORIGIN + '/login?next=/user/index';
 const LOGIN_MESSAGE = '畅课会话需要统一认证登录，请运行 cuc login 或 cuc login --web';
 const JSON_HEADERS = { Accept: 'application/json, text/plain, */*' };
 
-function plainText(value) {
-  if (!value) return '';
-  const withBreaks = String(value)
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(?:p|div|li|h[1-6]|tr|section|article|blockquote)>/gi, '\n');
-  const lines = decodeHtmlEntities(stripTags(withBreaks))
-    .split('\n')
-    .map(function (line) { return line.replace(/\s+/g, ' ').trim(); });
-  return lines.filter(function (line, index) {
-    return line || (index > 0 && lines[index - 1]);
-  }).join('\n').trim();
-}
-
 function coursePath(id, suffix) {
   return '/api/courses/' + encodeURIComponent(id) + (suffix || '');
-}
-
-function numberOrNull(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
-function textOrNull(value) {
-  if (value === null || value === undefined) return null;
-  const text = String(value).trim();
-  return text || null;
-}
-
-function normalizeCourse(raw) {
-  const course = raw || {};
-  const semester = course.semester || {};
-  const academicYear = course.academic_year || {};
-  const attributes = course.course_attributes || {};
-  return {
-    id: course.id,
-    name: course.name || '',
-    code: textOrNull(course.course_code),
-    credit: numberOrNull(course.credit),
-    courseType: course.course_type === undefined ? null : course.course_type,
-    compulsory: !!course.compulsory,
-    department: course.department && course.department.name ? course.department.name : null,
-    instructors: (course.instructors || []).map(function (item) { return privacy.displayName(item.name); }).filter(Boolean),
-    semester: {
-      id: semester.id || null,
-      code: textOrNull(semester.code),
-      name: textOrNull(semester.name) || textOrNull(semester.real_name)
-    },
-    academicYear: {
-      id: academicYear.id || null,
-      code: textOrNull(academicYear.code),
-      name: textOrNull(academicYear.name)
-    },
-    studentCount: numberOrNull(attributes.student_count),
-    progress: numberOrNull(course.study_completeness),
-    startDate: textOrNull(course.start_date),
-    endDate: textOrNull(course.end_date),
-    url: textOrNull(course.url)
-  };
-}
-
-function normalizeTodo(raw) {
-  const todo = raw || {};
-  return {
-    id: todo.id,
-    courseId: todo.course_id,
-    courseName: todo.course_name || '',
-    courseCode: textOrNull(todo.course_code),
-    title: todo.title || '',
-    type: todo.type || '',
-    endTime: textOrNull(todo.end_time),
-    isLocked: !!todo.is_locked
-  };
-}
-
-function normalizeBulletin(raw) {
-  const bulletin = raw || {};
-  return {
-    id: bulletin.id,
-    title: bulletin.title || '',
-    createdAt: textOrNull(bulletin.created_at),
-    startTime: textOrNull(bulletin.start_time),
-    endTime: textOrNull(bulletin.end_time),
-    contentHtml: typeof bulletin.content === 'string' ? bulletin.content : '',
-    content: plainText(bulletin.content),
-    uploadCount: Array.isArray(bulletin.uploads) ? bulletin.uploads.length : 0
-  };
-}
-
-function normalizeActivity(raw) {
-  const activity = raw || {};
-  const data = activity.data || {};
-  return {
-    id: activity.id,
-    title: activity.title || '',
-    type: activity.type || '',
-    moduleId: activity.module_id || null,
-    startTime: textOrNull(activity.start_time),
-    endTime: textOrNull(activity.end_time),
-    deadline: textOrNull(activity.deadline) || textOrNull(activity.end_time),
-    isClosed: !!activity.is_closed,
-    scorePercentage: numberOrNull(activity.score_percentage),
-    scorePublished: activity.score_published === null || activity.score_published === undefined ? null : !!activity.score_published,
-    uploadCount: Array.isArray(activity.uploads) ? activity.uploads.length : 0,
-    description: plainText(data.description)
-  };
-}
-
-function normalizeExam(raw) {
-  const exam = raw || {};
-  return {
-    id: exam.id,
-    title: exam.title || '',
-    type: exam.type || 'exam',
-    startTime: textOrNull(exam.start_time),
-    endTime: textOrNull(exam.end_time),
-    published: exam.published === null || exam.published === undefined ? null : !!exam.published,
-    isStarted: !!exam.is_started,
-    isClosed: !!exam.is_closed,
-    scorePercentage: numberOrNull(exam.score_percentage)
-  };
-}
-
-function normalizeScoreItem(raw) {
-  const item = raw || {};
-  return {
-    id: item.id,
-    name: item.name || '',
-    type: item.type || '',
-    percentage: numberOrNull(item.percentage),
-    scored: !!item.scored,
-    inProgress: !!item.is_in_progress,
-    weight: numberOrNull(item.weight)
-  };
-}
-
-function normalizeScoreGroup(raw) {
-  const group = raw || {};
-  return {
-    id: group.id,
-    name: group.name || '',
-    percentage: numberOrNull(group.percentage),
-    items: (group.items || []).map(normalizeScoreItem)
-  };
-}
-
-function normalizePublicCourse(raw) {
-  const course = raw || {};
-  const attributes = course.course_attributes || {};
-  return {
-    id: course.id,
-    name: course.display_name || course.name || '',
-    studentCount: numberOrNull(attributes.student_count),
-    startDate: textOrNull(course.start_date),
-    endDate: textOrNull(course.end_date),
-    status: course.status || null,
-    isStarted: !!course.is_started,
-    isClosed: !!course.is_closed,
-    cover: textOrNull(course.small_cover) || textOrNull(course.cover)
-  };
 }
 
 function isActiveExam(exam, now) {
@@ -201,6 +57,7 @@ class LmsClient {
     this.http = new HttpClient({ jar: jar });
     this.onJarChange = opts.onJarChange || null;
     this.loginPromise = null;
+    this.allCoursesPromise = null;
   }
 
   async ensureLogin(force) {
@@ -286,7 +143,7 @@ class LmsClient {
     };
     if (opts.semesterId) body.conditions = { semester_id: opts.semesterId };
     const json = await this.request('/api/my-courses', { method: 'POST', body: body, label: '我的课程' });
-    const courses = (json.courses || []).map(normalizeCourse);
+    const courses = (json.courses || []).map(normalizeLmsCourse);
     return {
       courses: courses,
       total: json.total === undefined ? courses.length : Number(json.total),
@@ -295,24 +152,23 @@ class LmsClient {
     };
   }
 
+  // 课程关键词解析、逐课聚合与详情合并都要完整课程表，同一次运行只取一次。
+  allCourses() {
+    if (!this.allCoursesPromise) {
+      this.allCoursesPromise = this.myCourses({ size: 100 })
+        .then(function (data) { return data.courses; })
+        .catch((error) => {
+          this.allCoursesPromise = null;
+          throw error;
+        });
+    }
+    return this.allCoursesPromise;
+  }
+
   async semesters(options) {
     const opts = options || {};
     const json = await this.request('/api/my-semesters-all', { label: '学期列表' });
-    const semesters = (json.semesters || []).map(function (item) {
-      const name = textOrNull(item.name) || textOrNull(item.real_name);
-      let code = textOrNull(item.code);
-      if (!code && name) {
-        const match = /^(\d{4})-\d{4}第([123])学期$/.exec(name);
-        if (match) code = match[1] + '-' + match[2];
-      }
-      return {
-        id: item.id,
-        code: code,
-        name: name,
-        academicYearId: item.academic_year_id || null,
-        active: !!item.is_active
-      };
-    });
+    const semesters = (json.semesters || []).map(normalizeLmsSemester);
     if (opts.activeOnly) return semesters.filter(function (item) { return item.active; });
     return semesters;
   }
@@ -332,7 +188,7 @@ class LmsClient {
   async todos() {
     const json = await this.request('/api/todos', { label: '待办列表' });
     return {
-      items: (json.todo_list || []).map(normalizeTodo).sort(function (a, b) {
+      items: (json.todo_list || []).map(normalizeLmsTodo).sort(function (a, b) {
         if (!a.endTime && !b.endTime) return 0;
         if (!a.endTime) return 1;
         if (!b.endTime) return -1;
@@ -343,32 +199,17 @@ class LmsClient {
 
   async course(id) {
     const json = await this.request(coursePath(id), { label: '课程详情' });
-    return normalizeCourse(json);
+    return normalizeLmsCourse(json);
   }
 
   async modules(courseId) {
     const json = await this.request(coursePath(courseId, '/modules'), { label: '课程章节' });
-    return (json.modules || []).map(function (item) {
-      return {
-        id: item.id,
-        name: item.name || '',
-        sort: item.sort === undefined ? 0 : item.sort,
-        hidden: !!item.is_hidden,
-        syllabuses: (item.syllabuses || []).map(function (syllabus) {
-          return {
-            id: syllabus.id,
-            summary: syllabus.summary || '',
-            teachingType: syllabus.teaching_type || null,
-            teachingWeek: syllabus.teaching_week === undefined ? null : syllabus.teaching_week
-          };
-        })
-      };
-    }).sort(function (a, b) { return a.sort - b.sort; });
+    return (json.modules || []).map(normalizeLmsModule).sort(function (a, b) { return a.sort - b.sort; });
   }
 
   async bulletins(courseId) {
     const json = await this.request(coursePath(courseId, '/bulletins'), { label: '课程公告' });
-    return (json.bulletins || []).map(normalizeBulletin);
+    return (json.bulletins || []).map(normalizeLmsBulletin);
   }
 
   async bulletin(courseId, bulletinId) {
@@ -376,49 +217,39 @@ class LmsClient {
       coursePath(courseId, '/bulletins/' + encodeURIComponent(bulletinId)),
       { label: '公告详情' }
     );
-    return normalizeBulletin(json);
+    return normalizeLmsBulletin(json);
   }
 
   async activities(courseId, options) {
     const opts = options || {};
     const query = '?page=' + (opts.page || 1) + '&page_size=' + (opts.size || 100);
     const json = await this.request(coursePath(courseId, '/activities' + query), { label: '课程活动' });
-    return (json.activities || []).map(normalizeActivity);
+    return (json.activities || []).map(normalizeLmsActivity);
   }
 
   async exams(courseId) {
     const json = await this.request(coursePath(courseId, '/exams'), { label: '课程考试' });
-    return (json.exams || []).map(normalizeExam);
+    return (json.exams || []).map(normalizeLmsExam);
   }
 
   async score(courseId) {
     const json = await this.request('/api/course/' + encodeURIComponent(courseId) + '/score', { label: '课程成绩' });
-    return {
-      id: json.id,
-      totalScore: numberOrNull(json.total_score),
-      bonus: numberOrNull(json.bonus),
-      published: !!json.published,
-      roles: json.roles || []
-    };
+    return normalizeLmsScore(json);
   }
 
   async scoreItems(courseId) {
     const json = await this.request(coursePath(courseId, '/score-items'), { label: '成绩项' });
-    return (json.items || []).map(normalizeScoreItem);
+    return (json.items || []).map(normalizeLmsScoreItem);
   }
 
   async scoreGroups(courseId) {
     const json = await this.request(coursePath(courseId, '/student/score-item-groups'), { label: '成绩分组' });
-    return (json.items || []).map(normalizeScoreGroup);
+    return (json.items || []).map(normalizeLmsScoreGroup);
   }
 
   async videoScore(courseId) {
     const json = await this.request('/api/course/' + encodeURIComponent(courseId) + '/online-video-completeness/score', { label: '视频进度' });
-    return {
-      completeRate: numberOrNull(json.complete_rate),
-      score: numberOrNull(json.score),
-      rule: json.rule || []
-    };
+    return normalizeLmsVideoScore(json);
   }
 
   async publicCourses(options) {
@@ -435,7 +266,7 @@ class LmsClient {
       statuses: 'all'
     });
     const json = await this.request('/api/courses/public?' + params.toString(), { label: '公开课列表' });
-    const courses = (json.courses || []).map(normalizePublicCourse);
+    const courses = (json.courses || []).map(normalizeLmsPublicCourse);
     return {
       courses: courses,
       total: json.total === undefined ? courses.length : Number(json.total),
@@ -451,8 +282,8 @@ class LmsClient {
       this.requestOnce('/anonymous-api/courses/public/latest?limit=' + Math.max(1, Math.min(count, 8)), { label: '最新公开课' })
     ]);
     return {
-      hot: (hot.courses || []).map(normalizePublicCourse),
-      latest: (latest.courses || []).map(normalizePublicCourse)
+      hot: (hot.courses || []).map(normalizeLmsPublicCourse),
+      latest: (latest.courses || []).map(normalizeLmsPublicCourse)
     };
   }
 
@@ -462,18 +293,4 @@ class LmsClient {
   }
 }
 
-module.exports = {
-  LmsClient,
-  LOGIN_URL,
-  plainText,
-  numberOrNull,
-  normalizeCourse,
-  normalizeTodo,
-  normalizeBulletin,
-  normalizeActivity,
-  normalizeExam,
-  normalizeScoreItem,
-  normalizeScoreGroup,
-  normalizePublicCourse,
-  isActiveExam
-};
+module.exports = { LmsClient, isActiveExam };

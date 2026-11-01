@@ -275,20 +275,13 @@ function normalizeOpacDetail(raw, options) {
 }
 
 module.exports = {
-  LIBRARY_ORIGIN,
   OPAC_ORIGIN,
-  splitList,
-  absoluteLibraryUrl,
-  formatDateTime,
   normalizeRatio,
   normalizeDatabase,
   normalizeDatabaseDetail,
   normalizeNewsItem,
   normalizeLibraryStatus,
-  absoluteOpacImageUrl,
   normalizeOpacBook,
-  parseOpacHoldings,
-  parseOpacSubjects,
   parseOpacDetailHtml,
   normalizeOpacDetail
 };

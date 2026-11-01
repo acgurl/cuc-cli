@@ -1,12 +1,15 @@
 'use strict';
 
 const { HttpClient, isLoginHtml, tryParseJson, parseJsonBody } = require('./http');
-const { CUCError, CODES, authRequired } = require('./errors');
+const { CUCError, CODES, authRequired, rethrowIfAuth } = require('./errors');
 const { serviceLogin, serviceTarget } = require('./auth/refresh');
-const { isSsoUrl } = require('./util');
+const { isSsoUrl, splitTerm } = require('./util');
+const { normalizeTermRow } = require('./normalize/timetable');
 
 const ORIGIN = 'https://bkjw.cuc.edu.cn';
 const AUTH_BASE = ORIGIN + '/dtjwapp/sys/funauthapp/api';
+// 学期与教学周接口只在课表微应用（wdkb）下提供，其他微应用共用它。
+const TERM_APP = 'wdkb';
 const HEADERS = {
   'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
   'X-Requested-With': 'XMLHttpRequest',
@@ -42,10 +45,11 @@ class BkjwClient {
     this.http = new HttpClient({ jar: jar });
     this.onJarChange = opts.onJarChange || null;
     this.studentId = null;
-    this.shellHtml = null;
     this.loginPromise = null;
     this.shells = {};
     this.rolePromises = {};
+    this.currentTermCache = null;
+    this.termListCache = null;
   }
 
   appUrl(app) {
@@ -120,12 +124,7 @@ class BkjwClient {
     const id = extractStudentId(page.html);
     if (id) this.studentId = id;
     this.shells[key] = page.html;
-    if (key === this.app) this.shellHtml = page.html;
     return page.html;
-  }
-
-  relogin(loginUrl) {
-    return this.reloginApp(this.app, loginUrl);
   }
 
   reloginApp(app, loginUrl) {
@@ -146,12 +145,10 @@ class BkjwClient {
     jar.clear('bkjw.cuc.edu.cn');
     this.shells = {};
     this.rolePromises = {};
-    this.shellHtml = null;
     const page = await serviceLogin(jar, target, { http: this.http, label: '教务重新登录' });
     const id = extractStudentId(page.html);
     if (id) this.studentId = id;
     this.shells[app] = page.html;
-    if (app === this.app) this.shellHtml = page.html;
     if (this.onJarChange) this.onJarChange();
   }
 
@@ -199,10 +196,42 @@ class BkjwClient {
     try {
       await this.fetchShell(this.app);
     } catch (error) {
-      if (error && error.code === CODES.AUTH_REQUIRED) throw error;
+      rethrowIfAuth(error);
     }
     return this.studentId;
   }
+
+  async currentTerm() {
+    if (this.currentTermCache) return this.currentTermCache;
+    const data = await this.postApp(TERM_APP, '/modules/jshkcb/dqxnxq.do', {}, 'dqxnxq');
+    const row = data.rows && data.rows[0];
+    if (!row || !row.DM) throw new CUCError(CODES.UPSTREAM_ERROR, '无法获取当前学年学期');
+    this.currentTermCache = normalizeTermRow(row);
+    return this.currentTermCache;
+  }
+
+  async termList() {
+    if (this.termListCache) return this.termListCache;
+    const data = await this.postApp(TERM_APP, '/modules/jshkcb/xnxqcx.do', { '*order': '-DM' }, 'xnxqcx');
+    this.termListCache = (data.rows || []).map(normalizeTermRow);
+    return this.termListCache;
+  }
+
+  // 学期名称只用于展示，取不到不影响按学期代码查询。
+  async resolveTerm(term) {
+    if (!term) return this.currentTerm();
+    const parts = splitTerm(term);
+    if (!parts) throw new CUCError(CODES.INVALID_PARAM, '学期代码格式应为 YYYY-YYYY-1 或 YYYY-YYYY-2');
+    let name = null;
+    try {
+      const list = await this.termList();
+      const row = list.find(function (item) { return item.code === term; });
+      if (row) name = row.name;
+    } catch (error) {
+      rethrowIfAuth(error);
+    }
+    return { code: term, name: name, academicYear: parts.xn, semester: Number(parts.xq) };
+  }
 }
 
-module.exports = { ORIGIN, HEADERS, BkjwClient, extractStudentId, extractAppId };
+module.exports = { BkjwClient, extractStudentId };

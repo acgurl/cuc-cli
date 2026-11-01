@@ -1,11 +1,11 @@
 'use strict';
 
 const { HttpClient, isLoginHtml, parseJsonBody } = require('./http');
-const { CUCError, CODES, authRequired } = require('./errors');
+const { CUCError, CODES, authRequired, rethrowIfAuth } = require('./errors');
 const { serviceLogin, SSO_EXPIRED_MESSAGE } = require('./auth/refresh');
 const { sealIdserial, unwrapCardEnvelope } = require('./crypto');
 const Normalize = require('./normalize');
-const { isSsoUrl, htmlTitle, todayLocal, addDays, lastMonths, isDateString, sleep } = require('./util');
+const { isSsoUrl, htmlTitle, todayLocal, addDays, monthBounds, lastMonths, isDateString, sleep } = require('./util');
 
 const BASE = 'https://pcard.cuc.edu.cn/servicehall';
 
@@ -208,7 +208,7 @@ class CardClient {
         const page = await this.fetchPage(BOOTSTRAP_PATHS[i](collected));
         this.absorb(collected, page);
       } catch (error) {
-        if (error && error.code === CODES.AUTH_REQUIRED) throw error;
+        rethrowIfAuth(error);
         lastError = error;
       }
     }
@@ -265,22 +265,19 @@ class CardClient {
       body: JSON.stringify(body),
       label: '校园卡接口'
     });
-    if (response.status === 401 || response.status === 403 || isSsoUrl(response.url)) {
-      await response.text().catch(function () {});
+    const retryAfterLogin = async () => {
       this.context = null;
       if (opts.relogin) throw authRequired(response.url, SSO_EXPIRED_MESSAGE);
       await this.relogin();
       return this.postJson(path, body, { relogin: true });
+    };
+    if (response.status === 401 || response.status === 403 || isSsoUrl(response.url)) {
+      await response.text().catch(function () {});
+      return retryAfterLogin();
     }
     const text = await response.text();
-    const trimmed = text.trim();
-    if (trimmed.charAt(0) === '<') {
-      if (isCardLoginHtml(text)) {
-        this.context = null;
-        if (opts.relogin) throw authRequired(response.url, SSO_EXPIRED_MESSAGE);
-        await this.relogin();
-        return this.postJson(path, body, { relogin: true });
-      }
+    if (text.trim().charAt(0) === '<') {
+      if (isCardLoginHtml(text)) return retryAfterLogin();
       throw new CUCError(CODES.UPSTREAM_ERROR, '校园卡接口返回了 HTML 页面');
     }
     let json = parseJsonBody(text, { label: '校园卡接口', emptyMessage: '校园卡接口返回空响应' });
@@ -306,7 +303,7 @@ class CardClient {
         return Normalize.normalizeAccount(data);
       } catch (error) {
         // 自动重建会话后仍要求登录，说明统一认证已过期，重试没有意义。
-        if (error && error.code === CODES.AUTH_REQUIRED) throw error;
+        rethrowIfAuth(error);
         lastError = error;
         this.context = null;
         this.bootstrapPromise = null;
@@ -341,10 +338,9 @@ class CardClient {
       throw new CUCError(CODES.INVALID_PARAM, '缺少月份列表');
     }
     const last = months[months.length - 1].split('-').map(Number);
-    const lastDay = new Date(last[0], last[1], 0).getDate();
     const data = await this.transactions({
       from: months[0] + '-01',
-      to: months[months.length - 1] + '-' + String(lastDay).padStart(2, '0'),
+      to: monthBounds(last[0], last[1]).endDate,
       type: 'consumption',
       page: 1,
       pageSize: 50,
@@ -445,6 +441,5 @@ module.exports = {
   extractIdserial,
   extractPublicKey,
   extractTypeOptions,
-  isCardLoginHtml,
-  TYPE_VALUES
+  isCardLoginHtml
 };

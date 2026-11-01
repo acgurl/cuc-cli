@@ -1,7 +1,7 @@
 'use strict';
 
 const { CUCError, CODES } = require('./errors');
-const { APP, AppsPortalClient } = require('./apps-portal');
+const { APP, APP_LOGIN, AppsPortalClient } = require('./apps-portal');
 const {
   normalizeActivity,
   normalizeActivityDetail,
@@ -12,7 +12,7 @@ const {
   normalizeActivityCalendarEvent,
   normalizeActivityStats
 } = require('./normalize');
-const { pad2, isDateString, compact, collectPages } = require('./util');
+const { monthBounds, isDateString, compact, collectPages } = require('./util');
 const privacy = require('./privacy');
 
 const PORTAL = APP + '/api/activity/portal/';
@@ -26,7 +26,7 @@ class ActivityClient extends AppsPortalClient {
       tokens: opts.tokens,
       onTokens: opts.onTokens,
       base: PORTAL,
-      loginUrl: APP + '/login',
+      loginUrl: APP_LOGIN,
       label: '活动平台'
     });
   }
@@ -145,9 +145,8 @@ class ActivityClient extends AppsPortalClient {
     };
   }
 
-  async ping() {
-    const profile = await this.profile();
-    return profile;
+  ping() {
+    return this.profile();
   }
 }
 
@@ -171,14 +170,9 @@ function resolveCalendarRange(options) {
   if (opts.month !== undefined) {
     const match = /^(\d{4})-(\d{2})$/.exec(String(opts.month));
     if (!match) throw new CUCError(CODES.INVALID_PARAM, '--month 应为 YYYY-MM 格式');
-    const year = Number(match[1]);
     const month = Number(match[2]);
     if (month < 1 || month > 12) throw new CUCError(CODES.INVALID_PARAM, '--month 的月份应为 01-12');
-    const lastDay = new Date(year, month, 0).getDate();
-    return {
-      startDate: year + '-' + pad2(month) + '-01',
-      endDate: year + '-' + pad2(month) + '-' + pad2(lastDay)
-    };
+    return monthBounds(Number(match[1]), month);
   }
 
   if (opts.start !== undefined || opts.end !== undefined) {
@@ -193,17 +187,10 @@ function resolveCalendarRange(options) {
   }
 
   const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth() + 1;
-  const lastDay = new Date(year, month, 0).getDate();
-  return {
-    startDate: year + '-' + pad2(month) + '-01',
-    endDate: year + '-' + pad2(month) + '-' + pad2(lastDay)
-  };
+  return monthBounds(now.getFullYear(), now.getMonth() + 1);
 }
 
 module.exports = {
-  PORTAL,
   ActivityClient,
   filterRegistrations,
   resolveCalendarRange

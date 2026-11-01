@@ -255,8 +255,5 @@ module.exports = {
   buildArgv,
   authorize,
   statusForExit,
-  runCli,
-  BLOCKED_PATHS,
-  DEFAULT_HOST,
-  DEFAULT_PORT
+  runCli
 };

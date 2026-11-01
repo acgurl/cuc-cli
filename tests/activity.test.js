@@ -154,7 +154,6 @@ test('报名状态过滤', function () {
 test('日历范围：月份、自定义区间与默认当月', function () {
   assert.deepEqual(resolveCalendarRange({ month: '2026-02' }), { startDate: '2026-02-01', endDate: '2026-02-28' });
   assert.deepEqual(resolveCalendarRange({ start: '2026-10-01', end: '2026-10-24' }), { startDate: '2026-10-01', endDate: '2026-10-24' });
-  const now = new Date();
   const range = resolveCalendarRange({});
   assert.match(range.startDate, /^\d{4}-\d{2}-01$/);
   assert.ok(range.endDate >= range.startDate);

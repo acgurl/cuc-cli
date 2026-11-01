@@ -38,4 +38,4 @@ function stopHeartbeat(timer) {
   if (timer) clearInterval(timer);
 }
 
-module.exports = { sseHead, sendEvent, sendComment, beginStream, startHeartbeat, stopHeartbeat };
+module.exports = { sendEvent, beginStream, startHeartbeat, stopHeartbeat };

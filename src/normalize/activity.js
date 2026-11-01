@@ -173,10 +173,8 @@ function normalizeActivityCalendarEvent(row) {
 }
 
 module.exports = {
-  absoluteCampusUrl,
   formatActivityTime,
   normalizeActivity,
-  normalizeActivitySession,
   normalizeActivityDetail,
   normalizeActivityCategory,
   normalizeActivityStats,

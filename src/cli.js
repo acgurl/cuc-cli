@@ -13,7 +13,7 @@ const { handleVisitor } = require('./commands/visitor');
 const { handleLms, LMS_USAGE } = require('./commands/lms');
 const { handleLibrary, LIBRARY_USAGE } = require('./commands/library');
 const { BOOLEAN_FLAGS } = require('./flags');
-
+const { version: VERSION } = require('../package.json');
 
 function parseArgs(argv) {
   const flags = {};
@@ -159,7 +159,7 @@ async function dispatch(parsed) {
   const positionals = parsed.positionals;
 
   if (flags.version) {
-    process.stdout.write('cuc-cli 0.1.0\n');
+    process.stdout.write('cuc-cli ' + VERSION + '\n');
     return;
   }
   if (flags.help || !positionals.length) {

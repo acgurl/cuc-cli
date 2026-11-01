@@ -5,7 +5,7 @@ const { CUCError, CODES } = require('../errors');
 const { requireSession } = require('../auth/session');
 const { TimetableClient } = require('../timetable');
 const { weekdayName, formatWeekList, isDateString } = require('../util');
-const { parseIntegerFlag, persistSession } = require('./helpers');
+const { parseIntegerFlag, jarClientFor, pickSubcommand } = require('./helpers');
 
 function ttHelpText() {
   return [
@@ -60,145 +60,133 @@ function formatMove(move) {
   return parts.join(' ') || '-';
 }
 
-async function handleTimetable(positionals, flags) {
-  const sub = positionals[1];
-  if (!sub) {
-    process.stdout.write(ttHelpText());
-    return;
-  }
-  const session = requireSession();
-  const client = new TimetableClient(session.jar, {
-    onJarChange: function () { persistSession(session); }
-  });
-
-  if (sub === 'current') {
-    const info = await client.current();
-    if (flags.json) return Out.printJson(info);
-    Out.printTitle(info.term.name || info.term.code);
+async function current(client, flags) {
+  const info = await client.current();
+  if (flags.json) return Out.printJson(info);
+  Out.printTitle(info.term.name || info.term.code);
+  Out.printKeyValues([
+    ['学期代码', info.term.code],
+    ['当前日期', info.week.date + ' ' + weekdayName(info.week.weekday)],
+    ['当前周次', info.week.number ? '第 ' + info.week.number + ' 周' : '不在教学周'],
+    ['总周次', info.totalWeeks ? info.totalWeeks + '（教学 ' + (info.teachingWeeks || '-') + ' 周）' : '-'],
+    ['学期开始', info.termStart || '-']
+  ]);
+  if (info.student) {
     Out.printKeyValues([
-      ['学期代码', info.term.code],
-      ['当前日期', info.week.date + ' ' + weekdayName(info.week.weekday)],
-      ['当前周次', info.week.number ? '第 ' + info.week.number + ' 周' : '不在教学周'],
-      ['总周次', info.totalWeeks ? info.totalWeeks + '（教学 ' + (info.teachingWeeks || '-') + ' 周）' : '-'],
-      ['学期开始', info.termStart || '-']
+      ['学生', [info.student.name, info.student.studentId].filter(Boolean).join(' · ')],
+      ['院系', info.student.college || '-'],
+      ['专业', info.student.major || '-'],
+      ['班级', info.student.className || '-']
     ]);
-    if (info.student) {
-      Out.printKeyValues([
-        ['学生', [info.student.name, info.student.studentId].filter(Boolean).join(' · ')],
-        ['院系', info.student.college || '-'],
-        ['专业', info.student.major || '-'],
-        ['班级', info.student.className || '-']
-      ]);
-    }
-    return;
   }
-
-  if (sub === 'terms') {
-    const items = await client.termList();
-    if (flags.json) return Out.printJson({ items: items });
-    Out.printTable(['学期代码', '名称'], items.map(function (item) { return [item.code, item.name]; }));
-    return;
-  }
-
-  if (sub === 'periods') {
-    const data = await client.periods({ term: flags.term });
-    if (flags.json) return Out.printJson(data);
-    Out.printTitle((data.term.name || data.term.code) + ' 节次');
-    Out.printTable(
-      ['节次', '名称', '开始', '结束'],
-      data.periods.map(function (item) { return [item.index, item.name, item.start || '-', item.end || '-']; }),
-      { aligns: ['right'] }
-    );
-    Out.printKeyValues([
-      ['上午节数', String(data.config.morningPeriods)],
-      ['下午节数', String(data.config.afternoonPeriods)],
-      ['晚上节数', String(data.config.eveningPeriods)],
-      ['总周次', data.config.totalWeeks ? String(data.config.totalWeeks) : '-'],
-      ['教学周', data.config.teachingWeeks ? String(data.config.teachingWeeks) : '-'],
-      ['学期开始', data.config.termStart || '-']
-    ]);
-    return;
-  }
-
-  if (sub === 'adjust') {
-    const week = parseIntegerFlag(flags, 'week', 1, 30);
-    const data = await client.adjustments({ term: flags.term, week: week });
-    if (flags.json) return Out.printJson(data);
-    Out.printTitle('调课信息 · ' + (data.term.name || data.term.code));
-    Out.printTable(
-      ['类型', '课程', '原安排', '新安排', '申请时间'],
-      data.items.map(function (item) {
-        return [item.typeLabel, item.courseName, formatMove(item.from), formatMove(item.to), item.appliedAt || '-'];
-      })
-    );
-    return;
-  }
-
-  if (sub === 'unscheduled') {
-    const data = await client.unscheduled({ term: flags.term });
-    if (flags.json) return Out.printJson(data);
-    Out.printTitle('未排课课程 · ' + (data.term.name || data.term.code));
-    Out.printTable(
-      ['课程号', '课程名', '学分', '学时', '周次', '教师'],
-      data.items.map(function (item) {
-        return [item.courseCode || '-', item.displayName || '-', item.credits === null ? '-' : item.credits, item.hours === null ? '-' : item.hours, item.weekText || '-', item.teachers.join(',') || '-'];
-      }),
-      { aligns: ['right', 'left', 'right', 'right', 'left', 'left'] }
-    );
-    return;
-  }
-
-  if (sub === 'today') {
-    if (flags.date && !isDateString(flags.date)) {
-      throw new CUCError(CODES.INVALID_PARAM, '--date 应为有效日期，格式 YYYY-MM-DD');
-    }
-    const data = await client.today({ date: flags.date });
-    if (flags.json) return Out.printJson(data);
-    Out.printTitle(data.term.name || data.term.code);
-    const head = data.date + ' ' + weekdayName(data.weekday) + ' · ' + (data.inTerm ? '第 ' + data.week + ' 周' : '不在教学周');
-    process.stdout.write(head + '\n');
-    printStudentLine(data.student);
-    if (!data.inTerm) {
-      Out.printStatus('这一天不在教学周内，没有课程安排');
-      return;
-    }
-    Out.printTable(
-      ['节次', '时间', '课程', '地点', '教师'],
-      data.items.map(function (item) {
-        return [slotPeriods(item), slotTime(item, data.periods), item.displayName, item.location || '-', item.teachers.join(',') || '-'];
-      })
-    );
-    return;
-  }
-
-  if (sub === 'week') {
-    let week = parseIntegerFlag(flags, 'week', 1, 30);
-    if (week === undefined && !flags.all) {
-      const info = await client.current();
-      week = info.week.number;
-      if (!week) throw new CUCError(CODES.INVALID_PARAM, '当前不在教学周，请用 --week 指定周次或 --all 查看整学期');
-    }
-    const data = await client.schedule({ term: flags.term, week: week === undefined ? null : week });
-    if (flags.json) return Out.printJson(data);
-    Out.printTitle((data.term.name || data.term.code) + (week ? ' · 第 ' + week + ' 周' : ' · 整学期'));
-    Out.printTable(
-      ['星期', '节次', '时间', '课程', '地点', '教师', '周次'],
-      data.slots.map(function (item) {
-        return [weekdayName(item.weekday), slotPeriods(item), slotTime(item, data.periods), item.displayName, item.location || '-', item.teachers.join(',') || '-', weekText(item)];
-      }),
-      { aligns: ['left', 'right', 'left', 'left', 'left', 'left', 'left'] }
-    );
-    return;
-  }
-
-  throw new CUCError(CODES.INVALID_PARAM, '未知课表命令：' + sub);
 }
 
-module.exports = {
-  handleTimetable,
-  ttHelpText,
-  formatMove,
-  slotTime,
-  slotPeriods,
-  periodMap
+async function terms(client, flags) {
+  const items = await client.termList();
+  if (flags.json) return Out.printJson({ items: items });
+  Out.printTable(['学期代码', '名称'], items.map(function (item) { return [item.code, item.name]; }));
+}
+
+async function periods(client, flags) {
+  const data = await client.periods({ term: flags.term });
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle((data.term.name || data.term.code) + ' 节次');
+  Out.printTable(
+    ['节次', '名称', '开始', '结束'],
+    data.periods.map(function (item) { return [item.index, item.name, item.start || '-', item.end || '-']; }),
+    { aligns: ['right'] }
+  );
+  Out.printKeyValues([
+    ['上午节数', String(data.config.morningPeriods)],
+    ['下午节数', String(data.config.afternoonPeriods)],
+    ['晚上节数', String(data.config.eveningPeriods)],
+    ['总周次', data.config.totalWeeks ? String(data.config.totalWeeks) : '-'],
+    ['教学周', data.config.teachingWeeks ? String(data.config.teachingWeeks) : '-'],
+    ['学期开始', data.config.termStart || '-']
+  ]);
+}
+
+async function adjustments(client, flags) {
+  const week = parseIntegerFlag(flags, 'week', 1, 30);
+  const data = await client.adjustments({ term: flags.term, week: week });
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle('调课信息 · ' + (data.term.name || data.term.code));
+  Out.printTable(
+    ['类型', '课程', '原安排', '新安排', '申请时间'],
+    data.items.map(function (item) {
+      return [item.typeLabel, item.courseName, formatMove(item.from), formatMove(item.to), item.appliedAt || '-'];
+    })
+  );
+}
+
+async function unscheduled(client, flags) {
+  const data = await client.unscheduled({ term: flags.term });
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle('未排课课程 · ' + (data.term.name || data.term.code));
+  Out.printTable(
+    ['课程号', '课程名', '学分', '学时', '周次', '教师'],
+    data.items.map(function (item) {
+      return [item.courseCode || '-', item.displayName || '-', item.credits === null ? '-' : item.credits, item.hours === null ? '-' : item.hours, item.weekText || '-', item.teachers.join(',') || '-'];
+    }),
+    { aligns: ['right', 'left', 'right', 'right', 'left', 'left'] }
+  );
+}
+
+async function today(client, flags) {
+  if (flags.date && !isDateString(flags.date)) {
+    throw new CUCError(CODES.INVALID_PARAM, '--date 应为有效日期，格式 YYYY-MM-DD');
+  }
+  const data = await client.today({ date: flags.date });
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle(data.term.name || data.term.code);
+  const head = data.date + ' ' + weekdayName(data.weekday) + ' · ' + (data.inTerm ? '第 ' + data.week + ' 周' : '不在教学周');
+  process.stdout.write(head + '\n');
+  printStudentLine(data.student);
+  if (!data.inTerm) {
+    Out.printStatus('这一天不在教学周内，没有课程安排');
+    return;
+  }
+  Out.printTable(
+    ['节次', '时间', '课程', '地点', '教师'],
+    data.items.map(function (item) {
+      return [slotPeriods(item), slotTime(item, data.periods), item.displayName, item.location || '-', item.teachers.join(',') || '-'];
+    })
+  );
+}
+
+async function weekSchedule(client, flags) {
+  let week = parseIntegerFlag(flags, 'week', 1, 30);
+  if (week === undefined && !flags.all) {
+    const info = await client.current();
+    week = info.week.number;
+    if (!week) throw new CUCError(CODES.INVALID_PARAM, '当前不在教学周，请用 --week 指定周次或 --all 查看整学期');
+  }
+  const data = await client.schedule({ term: flags.term, week: week === undefined ? null : week });
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle((data.term.name || data.term.code) + (week ? ' · 第 ' + week + ' 周' : ' · 整学期'));
+  Out.printTable(
+    ['星期', '节次', '时间', '课程', '地点', '教师', '周次'],
+    data.slots.map(function (item) {
+      return [weekdayName(item.weekday), slotPeriods(item), slotTime(item, data.periods), item.displayName, item.location || '-', item.teachers.join(',') || '-', weekText(item)];
+    }),
+    { aligns: ['left', 'right', 'left', 'left', 'left', 'left', 'left'] }
+  );
+}
+
+const SUBCOMMANDS = {
+  current: current,
+  terms: terms,
+  periods: periods,
+  adjust: adjustments,
+  unscheduled: unscheduled,
+  today: today,
+  week: weekSchedule
 };
+
+async function handleTimetable(positionals, flags) {
+  const run = pickSubcommand(positionals, SUBCOMMANDS, ttHelpText, '课表');
+  if (!run) return;
+  return run(jarClientFor(TimetableClient, requireSession()), flags, positionals);
+}
+
+module.exports = { handleTimetable, formatMove, slotTime, slotPeriods, periodMap };

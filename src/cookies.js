@@ -156,4 +156,4 @@ class CookieJar {
   }
 }
 
-module.exports = { CookieJar, domainMatch, pathMatch, parseSetCookie };
+module.exports = { CookieJar, parseSetCookie };

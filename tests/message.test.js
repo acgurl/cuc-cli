@@ -7,7 +7,7 @@ const {
   normalizeMessage,
   normalizeMessageDetail
 } = require('../src/normalize');
-const { listParams, findApp } = require('../src/message');
+const { MessageClient, listParams, findApp } = require('../src/message');
 const { buildQuery } = require('../src/util');
 const { jarSignature } = require('../src/auth/session');
 const { CookieJar } = require('../src/cookies');
@@ -135,4 +135,18 @@ test('会话签名忽略网关路由 Cookie', function () {
   const changed = jar('backend-1');
   changed.add({ name: 'mcsessionid', value: 'session-b', domain: 'i.cuc.edu.cn', hostOnly: true, path: '/', secure: false, httpOnly: true, expires: null });
   assert.notEqual(jarSignature(jar('backend-1')), jarSignature(changed));
+});
+
+test('按 ID 定位消息：逐页查找并在末页停止', async function () {
+  const client = new MessageClient({});
+  const pages = [];
+  client.request = async function (path, params) {
+    pages.push(params.current);
+    if (params.current === 1) return { pages: 2, records: [{ id: '1', msgId: 'a' }] };
+    return { pages: 2, records: [{ id: '2', msgId: 'b', title: '目标' }] };
+  };
+  const found = await client.find('b');
+  assert.equal(found.id, '2');
+  assert.deepEqual(pages, [1, 2]);
+  assert.equal(await client.find('missing'), null);
 });

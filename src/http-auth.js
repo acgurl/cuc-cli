@@ -32,4 +32,4 @@ function authorize(req, url, expectedKey, options) {
   return matchesKey(readKey(req, url, options), expectedKey);
 }
 
-module.exports = { hashKey, readKey, matchesKey, authorize };
+module.exports = { readKey, matchesKey, authorize };

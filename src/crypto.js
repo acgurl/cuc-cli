@@ -83,13 +83,9 @@ function unwrapCardEnvelope(json) {
 }
 
 module.exports = {
-  CAS_ALPHABET,
-  randomString,
   encryptCasPassword,
   aesEcbEncryptBase64,
   aesEcbDecryptBase64,
-  normalizePublicKey,
-  rsaPkcs1EncryptBase64,
   sealIdserial,
   unwrapCardEnvelope
 };

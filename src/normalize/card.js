@@ -82,6 +82,5 @@ module.exports = {
   STATUS_LABELS,
   normalizeAccount,
   normalizeBills,
-  normalizeTransaction,
   normalizeTransactionPage
 };

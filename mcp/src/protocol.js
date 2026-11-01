@@ -99,9 +99,5 @@ function createMessageHandler(options) {
 
 module.exports = {
   createMessageHandler,
-  rpcError,
-  negotiateProtocolVersion,
-  LATEST_PROTOCOL_VERSION,
-  SUPPORTED_PROTOCOL_VERSIONS,
   STREAMABLE_HTTP_VERSIONS
 };

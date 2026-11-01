@@ -68,7 +68,6 @@ function truncate(text, width) {
 function renderTable(headers, rows, options) {
   const opts = options || {};
   const aligns = opts.aligns || [];
-  const all = [headers].concat(rows);
   const widths = headers.map(function (header, column) {
     let max = displayWidth(header);
     for (let i = 0; i < rows.length; i++) {
@@ -136,6 +135,12 @@ function printSuccess(text) {
   process.stderr.write(green(text) + '\n');
 }
 
+// null/undefined/'' 显示为 '-'，0 等其他值原样转成字符串。
+function orDash(value) {
+  if (value === null || value === undefined || value === '') return '-';
+  return String(value);
+}
+
 function signedMoney(value) {
   const n = Number(value) || 0;
   const text = n.toFixed(2);
@@ -163,5 +168,6 @@ module.exports = {
   printStatus,
   printError,
   printSuccess,
+  orDash,
   signedMoney
 };

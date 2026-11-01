@@ -72,12 +72,11 @@ async function acquireTokens(jar) {
     body: JSON.stringify({ ticket: ticket, service: APP_LOGIN })
   });
 
-  let json;
-  try {
-    json = JSON.parse(await exchange.text());
-  } catch (error) {
-    throw new CUCError(CODES.UPSTREAM_ERROR, '活动平台登录响应无法解析');
-  }
+  const json = parseJsonBody(await exchange.text(), {
+    label: '活动平台登录',
+    emptyMessage: '活动平台登录响应为空',
+    invalidMessage: '活动平台登录响应无法解析'
+  });
 
   if (json.code !== 2000 || !json.data || !json.data.access) {
     throw new CUCError(CODES.AUTH_FAILED, '活动平台登录失败：' + (upstreamMessage(json.msg) || '未知错误'));
@@ -125,22 +124,25 @@ class AppsPortalClient {
     this.onTokens(tokens);
   }
 
+  // 先用 refresh 令牌续期，失败再走统一认证换新票据。
+  async renewTokens() {
+    const current = this.tokens;
+    let next = null;
+    if (current && isTokenFresh(current.refresh, 0)) {
+      const refreshed = await refreshAccess(current.refresh);
+      if (refreshed) next = Object.assign({}, current, refreshed, { obtainedAt: new Date().toISOString() });
+    }
+    if (!next) {
+      if (!this.jar) throw authRequired(this.loginUrl);
+      next = await acquireTokens(this.jar);
+    }
+    this.updateTokens(next);
+    return next;
+  }
+
   async ensureTokens() {
     if (this.tokens && isTokenFresh(this.tokens.access, this.tokenSkewMs)) return this.tokens;
-
-    if (this.tokens && isTokenFresh(this.tokens.refresh, 0)) {
-      const refreshed = await refreshAccess(this.tokens.refresh);
-      if (refreshed) {
-        const next = Object.assign({}, this.tokens, refreshed, { obtainedAt: new Date().toISOString() });
-        this.updateTokens(next);
-        return next;
-      }
-    }
-
-    if (!this.jar) throw authRequired(this.loginUrl);
-    const tokens = await acquireTokens(this.jar);
-    this.updateTokens(tokens);
-    return tokens;
+    return this.renewTokens();
   }
 
   async send(access, url) {
@@ -160,20 +162,11 @@ class AppsPortalClient {
   async request(path, params, options) {
     const opts = options || {};
     const url = (opts.base || this.base) + path + buildQuery(params);
-    let tokens = await this.ensureTokens();
+    const tokens = await this.ensureTokens();
     let result = await this.send(tokens.access, url);
 
     if (isAuthError(result)) {
-      let next = null;
-      if (tokens.refresh && isTokenFresh(tokens.refresh, 0)) {
-        const refreshed = await refreshAccess(tokens.refresh);
-        if (refreshed) next = Object.assign({}, tokens, refreshed);
-      }
-      if (!next) {
-        if (!this.jar) throw authRequired(this.loginUrl);
-        next = await acquireTokens(this.jar);
-      }
-      this.updateTokens(next);
+      const next = await this.renewTokens();
       result = await this.send(next.access, url);
     }
 
@@ -192,15 +185,10 @@ class AppsPortalClient {
 module.exports = {
   APP,
   APP_LOGIN,
-  TOKEN_REFRESH,
-  CAS_TICKET,
-  TOKEN_SKEW_MS,
   AppsPortalClient,
   acquireTokens,
-  refreshAccess,
   decodeJwt,
   tokenExpiresAt,
   isTokenFresh,
-  isAuthError,
-  buildQuery
+  isAuthError
 };

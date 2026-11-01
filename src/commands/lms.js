@@ -5,7 +5,8 @@ const { CUCError, CODES } = require('../errors');
 const { loadSession } = require('../store');
 const { requireSession } = require('../auth/session');
 const { LmsClient, isActiveExam } = require('../lms');
-const { parseIntegerFlag, persistSession } = require('./helpers');
+const { mapLimit } = require('../util');
+const { parseIntegerFlag, jarClientFor, pickSubcommand } = require('./helpers');
 
 const CONCURRENCY = 4;
 
@@ -58,6 +59,14 @@ function formatWhen(value) {
   return values.year + '-' + values.month + '-' + values.day + ' ' + values.hour + ':' + values.minute;
 }
 
+function byNewest(a, b) {
+  return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+}
+
+function byStartTime(a, b) {
+  return String(a.startTime || '').localeCompare(String(b.startTime || ''));
+}
+
 function typeLabel(type) {
   return TYPE_LABELS[type] || type || '-';
 }
@@ -100,21 +109,6 @@ function examStatus(exam, now) {
   return '进行中';
 }
 
-function mapLimit(items, limit, fn) {
-  const list = items || [];
-  const results = new Array(list.length);
-  let next = 0;
-  const workers = Math.min(Math.max(1, limit || 1), list.length || 1);
-  async function worker() {
-    while (true) {
-      const index = next++;
-      if (index >= list.length) return;
-      results[index] = await fn(list[index], index);
-    }
-  }
-  return Promise.all(Array.from({ length: workers }, worker)).then(function () { return results; });
-}
-
 async function perCourse(courses, fetch) {
   const failures = [];
   const results = await mapLimit(courses, CONCURRENCY, async function (course) {
@@ -147,15 +141,9 @@ function flattenResults(results) {
 }
 
 async function courseTargets(client, value) {
-  if (!value) return (await client.myCourses({ size: 100 })).courses;
+  if (!value) return client.allCourses();
   const courseId = await resolveCourse(client, value);
   return [await client.course(courseId)];
-}
-
-function clientFor(session) {
-  return new LmsClient(session.jar, {
-    onJarChange: function () { persistSession(session); }
-  });
 }
 
 async function resolveCourse(client, value) {
@@ -163,14 +151,14 @@ async function resolveCourse(client, value) {
   const text = String(value).trim();
   if (/^\d+$/.test(text)) return Number(text);
 
-  const data = await client.myCourses({ size: 100 });
+  const courses = await client.allCourses();
   const lower = text.toLowerCase();
-  const exact = data.courses.filter(function (course) {
+  const exact = courses.filter(function (course) {
     return course.code === text || course.name === text;
   });
   if (exact.length === 1) return exact[0].id;
 
-  const partial = data.courses.filter(function (course) {
+  const partial = courses.filter(function (course) {
     return (course.name || '').toLowerCase().indexOf(lower) !== -1 ||
       (course.code || '').toLowerCase().indexOf(lower) !== -1;
   });
@@ -248,9 +236,7 @@ async function notices(client, flags) {
   });
 
   const all = flattenResults(results);
-  all.sort(function (a, b) {
-    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
-  });
+  all.sort(byNewest);
   const items = all.slice(0, size);
   reportFailures(failures, '公告');
 
@@ -264,7 +250,7 @@ async function notices(client, flags) {
   );
 }
 
-async function noticeDetail(client, positionals, flags) {
+async function noticeDetail(client, flags, positionals) {
   const courseTarget = positionals[2] || flags.course;
   const bulletinId = positionals[3] || flags.id;
   if (!courseTarget || !bulletinId) {
@@ -336,8 +322,8 @@ function printCourseScores(course, score, groups, items, video) {
 }
 
 async function allScores(client, flags) {
-  const data = await client.myCourses({ size: 100 });
-  const { results, failures } = await perCourse(data.courses, function (course) {
+  const courses = await client.allCourses();
+  const { results, failures } = await perCourse(courses, function (course) {
     return client.score(course.id);
   });
   reportFailures(failures, '成绩');
@@ -383,9 +369,7 @@ async function exams(client, flags) {
   const now = Date.now();
   let all = flattenResults(results);
   if (!flags.all) all = all.filter(function (item) { return isActiveExam(item, now); });
-  all.sort(function (a, b) {
-    return String(a.startTime || '').localeCompare(String(b.startTime || ''));
-  });
+  all.sort(byStartTime);
   reportFailures(failures, '考试');
 
   if (flags.json) return Out.printJson({ items: all, total: all.length });
@@ -402,7 +386,7 @@ async function loadCourseDetail(client, courseId, size) {
   const warnings = [];
   const [detail, listed, modules, activities, bulletins, examsList, score, video] = await Promise.all([
     client.course(courseId),
-    optional('课程列表', client.myCourses({ size: 100 }), warnings),
+    optional('课程列表', client.allCourses(), warnings),
     optional('章节', client.modules(courseId), warnings),
     optional('活动', client.activities(courseId, { size: size }), warnings),
     optional('公告', client.bulletins(courseId), warnings),
@@ -410,7 +394,7 @@ async function loadCourseDetail(client, courseId, size) {
     optional('成绩', client.score(courseId), warnings),
     optional('视频进度', client.videoScore(courseId), warnings)
   ]);
-  const listedCourse = listed && listed.courses.find(function (item) { return item.id === courseId; });
+  const listedCourse = listed && listed.find(function (item) { return item.id === courseId; });
   return {
     course: mergeCourse(detail, listedCourse),
     modules: modules || [],
@@ -423,7 +407,7 @@ async function loadCourseDetail(client, courseId, size) {
   };
 }
 
-async function courseDetail(client, positionals, flags) {
+async function courseDetail(client, flags, positionals) {
   const target = positionals[2] || flags.id;
   if (!target) throw new CUCError(CODES.INVALID_PARAM, '用法：cuc lms course <课程ID|关键词>');
   const courseId = await resolveCourse(client, target);
@@ -492,9 +476,7 @@ function printActivityTable(items) {
 
 function printBulletinTable(bulletins) {
   Out.printSection('公告');
-  const latest = bulletins.slice().sort(function (a, b) {
-    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
-  }).slice(0, 5);
+  const latest = bulletins.slice().sort(byNewest).slice(0, 5);
   Out.printTable(
     ['时间', '标题'],
     latest.map(function (item) { return [formatWhen(item.createdAt || item.startTime), item.title]; })
@@ -503,9 +485,7 @@ function printBulletinTable(bulletins) {
 
 function printExamTable(examsList) {
   Out.printSection('考试');
-  const sorted = examsList.slice().sort(function (a, b) {
-    return String(a.startTime || '').localeCompare(String(b.startTime || ''));
-  });
+  const sorted = examsList.slice().sort(byStartTime);
   Out.printTable(
     ['开始', '结束', '考试', '状态'],
     sorted.map(function (item) {
@@ -551,7 +531,7 @@ async function publicCourses(flags) {
     return;
   }
 
-  const client = clientFor(session);
+  const client = jarClientFor(LmsClient, session);
   const data = await client.publicCourses({ page: page, size: size, keyword: keyword });
   if (flags.json) {
     return Out.printJson({
@@ -566,34 +546,27 @@ async function publicCourses(flags) {
   printPublicCourses(data.courses);
 }
 
+const SUBCOMMANDS = {
+  courses: courseList,
+  todo: todoList,
+  notices: notices,
+  notice: noticeDetail,
+  scores: scores,
+  exams: exams,
+  course: courseDetail
+};
+
 async function handleLms(positionals, flags) {
-  const sub = positionals[1];
-  if (!sub) {
-    process.stdout.write(lmsHelpText());
-    return;
-  }
-  if (sub === 'public') return publicCourses(flags);
-
-  const session = requireSession();
-  const client = clientFor(session);
-
-  if (sub === 'courses') return courseList(client, flags);
-  if (sub === 'todo') return todoList(client, flags);
-  if (sub === 'notices') return notices(client, flags);
-  if (sub === 'notice') return noticeDetail(client, positionals, flags);
-  if (sub === 'scores') return scores(client, flags);
-  if (sub === 'exams') return exams(client, flags);
-  if (sub === 'course') return courseDetail(client, positionals, flags);
-
-  throw new CUCError(CODES.INVALID_PARAM, '未知畅课命令：' + sub);
+  if (positionals[1] === 'public') return publicCourses(flags);
+  const run = pickSubcommand(positionals, SUBCOMMANDS, lmsHelpText, '畅课');
+  if (!run) return;
+  return run(jarClientFor(LmsClient, requireSession()), flags, positionals);
 }
 
 module.exports = {
   handleLms,
-  lmsHelpText,
   LMS_USAGE,
   resolveCourse,
   formatWhen,
-  examStatus,
-  mapLimit
+  examStatus
 };

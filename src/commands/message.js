@@ -4,8 +4,7 @@ const Out = require('../output');
 const { CUCError, CODES } = require('../errors');
 const { requireSession } = require('../auth/session');
 const { MessageClient } = require('../message');
-const { saveSession } = require('../store');
-const { parseIntegerFlag, pageSummary } = require('./helpers');
+const { parseIntegerFlag, requireId, pageSummary, persistSession, pickSubcommand } = require('./helpers');
 
 function messageHelpText() {
   return [
@@ -45,136 +44,126 @@ function printMessageTable(items) {
   );
 }
 
-async function handleMessage(positionals, flags) {
-  const sub = positionals[1];
-  if (!sub) {
-    process.stdout.write(messageHelpText());
-    return;
+const FILTER_LABELS = { all: '全部', unread: '未读', collected: '收藏' };
+
+async function listApps(client, flags) {
+  const items = await client.apps({ search: flags.search });
+  if (flags.json) return Out.printJson({ items: items });
+
+  Out.printTitle('消息应用');
+  Out.printTable(
+    ['ID', '应用', '总数', '未读', '最近时间'],
+    items.map(function (item) {
+      return [
+        item.appId === null ? '-' : item.appId,
+        item.name || '-',
+        item.total === null ? '-' : item.total,
+        item.unread === null ? '-' : item.unread,
+        item.latestTime || '-'
+      ];
+    }),
+    { aligns: ['right', 'left', 'right', 'right', 'left'] }
+  );
+  const unread = items.reduce(function (sum, item) { return sum + (item.unread || 0); }, 0);
+  Out.printKeyValues([
+    ['应用数', String(items.length)],
+    ['未读合计', String(unread)]
+  ]);
+}
+
+async function listMessages(client, flags) {
+  const filter = flags.filter || 'all';
+  if (!Object.prototype.hasOwnProperty.call(FILTER_LABELS, filter)) {
+    throw new CUCError(CODES.INVALID_PARAM, '--filter 应为 all、unread 或 collected');
   }
+  const page = parseIntegerFlag(flags, 'page', 1, 10000) || 1;
+  const size = parseIntegerFlag(flags, 'size', 1, 50) || 20;
+  const app = filter === 'collected'
+    ? { appId: null, name: '收藏' }
+    : await client.resolveApp(flags.app);
+  const data = await client.messages({
+    appId: app.appId || undefined,
+    filter: filter,
+    search: flags.search,
+    page: page,
+    size: size,
+    all: !!flags.all
+  });
+  if (flags.json) {
+    return Out.printJson(Object.assign({ app: app.name }, data));
+  }
+
+  Out.printTitle(filter === 'collected'
+    ? '消息中心 · 收藏'
+    : '消息中心 · ' + app.name + ' · ' + FILTER_LABELS[filter]);
+  printMessageTable(data.items);
+  Out.printKeyValues(pageSummary(data, {
+    extra: data.unreadCount && filter === 'all' ? [['未读', String(data.unreadCount)]] : []
+  }));
+}
+
+// 只给收件箱 ID 时需要先翻页定位出 msgId 与 appId。
+async function locateMessage(client, id, flags) {
+  if (flags['msg-id']) {
+    const appId = flags.app === undefined ? undefined : (await client.resolveApp(flags.app)).appId;
+    return { id: id, msgId: flags['msg-id'], appId: appId };
+  }
+  const app = await client.resolveApp(flags.app);
+  Out.printStatus('正在定位消息…');
+  const found = await client.find(id, { appId: app.appId });
+  if (!found) throw new CUCError(CODES.INVALID_PARAM, '未找到消息：' + id);
+  return { id: found.id, msgId: found.msgId, appId: found.appId };
+}
+
+async function showMessage(client, flags, positionals) {
+  const id = requireId(positionals, flags, '请提供消息 ID，例如 cuc msg show 1280635492644012');
+  const target = await locateMessage(client, id, flags);
+  const data = await client.detail(target);
+  if (flags.json) return Out.printJson(data);
+
+  Out.printTitle(data.title || ('消息 ' + id));
+  const pairs = [
+    ['来源', data.appName || '-'],
+    ['接收时间', data.sendTime || '-'],
+    ['接收方式', data.sendTypes.length ? data.sendTypes.map(function (type) { return type.label; }).join('、') : '-'],
+    ['附件', data.attachments.length ? data.attachments.length + ' 个' : '-']
+  ];
+  if (data.pcUrl || data.mobileUrl) pairs.push(['链接', data.pcUrl || data.mobileUrl]);
+  pairs.push(['消息ID', data.msgId || target.msgId]);
+  pairs.push(['收件箱ID', target.id]);
+  Out.printKeyValues(pairs);
+
+  if (data.content) {
+    Out.printSection('正文');
+    process.stdout.write(data.content + '\n');
+  }
+  if (data.attachments.length) {
+    Out.printSection('附件');
+    Out.printTable(
+      ['文件名', '类型', '大小'],
+      data.attachments.map(function (item) {
+        return [item.name || '-', item.type || '-', formatBytes(item.size)];
+      })
+    );
+  }
+}
+
+const SUBCOMMANDS = {
+  apps: listApps,
+  list: listMessages,
+  show: showMessage,
+  detail: showMessage
+};
+
+async function handleMessage(positionals, flags) {
+  const run = pickSubcommand(positionals, SUBCOMMANDS, messageHelpText, '消息');
+  if (!run) return;
   const session = requireSession();
   const client = new MessageClient({
     jar: session.jar,
-    onLogin: function () {
-      saveSession(session.jar, {
-        source: session.source,
-        username: session.username,
-        tokens: session.tokens
-      });
-    }
+    onLogin: function () { persistSession(session); }
   });
-
-  if (sub === 'apps') {
-    const items = await client.apps({ search: flags.search });
-    if (flags.json) return Out.printJson({ items: items });
-
-    Out.printTitle('消息应用');
-    Out.printTable(
-      ['ID', '应用', '总数', '未读', '最近时间'],
-      items.map(function (item) {
-        return [
-          item.appId === null ? '-' : item.appId,
-          item.name || '-',
-          item.total === null ? '-' : item.total,
-          item.unread === null ? '-' : item.unread,
-          item.latestTime || '-'
-        ];
-      }),
-      { aligns: ['right', 'left', 'right', 'right', 'left'] }
-    );
-    const unread = items.reduce(function (sum, item) { return sum + (item.unread || 0); }, 0);
-    Out.printKeyValues([
-      ['应用数', String(items.length)],
-      ['未读合计', String(unread)]
-    ]);
-    return;
-  }
-
-  if (sub === 'list') {
-    const filter = flags.filter || 'all';
-    if (['all', 'unread', 'collected'].indexOf(filter) === -1) {
-      throw new CUCError(CODES.INVALID_PARAM, '--filter 应为 all、unread 或 collected');
-    }
-    const page = parseIntegerFlag(flags, 'page', 1, 10000) || 1;
-    const size = parseIntegerFlag(flags, 'size', 1, 50) || 20;
-    const app = filter === 'collected'
-      ? { appId: null, name: '收藏' }
-      : await client.resolveApp(flags.app);
-    const data = await client.messages({
-      appId: app.appId || undefined,
-      filter: filter,
-      search: flags.search,
-      page: page,
-      size: size,
-      all: !!flags.all
-    });
-    if (flags.json) {
-      return Out.printJson(Object.assign({ app: app.name }, data));
-    }
-
-    const filterLabels = { all: '全部', unread: '未读', collected: '收藏' };
-    Out.printTitle(filter === 'collected'
-      ? '消息中心 · 收藏'
-      : '消息中心 · ' + app.name + ' · ' + filterLabels[filter]);
-    printMessageTable(data.items);
-    Out.printKeyValues(pageSummary(data, {
-      extra: data.unreadCount && filter === 'all' ? [['未读', String(data.unreadCount)]] : []
-    }));
-    return;
-  }
-
-  if (sub === 'show' || sub === 'detail') {
-    const id = positionals[2] || flags.id;
-    if (!id) {
-      throw new CUCError(CODES.INVALID_PARAM, '请提供消息 ID，例如 cuc msg show 1280635492644012');
-    }
-    let inboxId = String(id);
-    let msgId = flags['msg-id'];
-    let appId;
-
-    if (!msgId) {
-      const app = await client.resolveApp(flags.app);
-      Out.printStatus('正在定位消息…');
-      const found = await client.find(inboxId, { appId: app.appId });
-      if (!found) throw new CUCError(CODES.INVALID_PARAM, '未找到消息：' + id);
-      inboxId = found.id;
-      msgId = found.msgId;
-      appId = found.appId;
-    } else if (flags.app !== undefined) {
-      appId = (await client.resolveApp(flags.app)).appId;
-    }
-
-    const data = await client.detail({ id: inboxId, msgId: msgId, appId: appId });
-    if (flags.json) return Out.printJson(data);
-
-    Out.printTitle(data.title || ('消息 ' + id));
-    const pairs = [
-      ['来源', data.appName || '-'],
-      ['接收时间', data.sendTime || '-'],
-      ['接收方式', data.sendTypes.length ? data.sendTypes.map(function (type) { return type.label; }).join('、') : '-'],
-      ['附件', data.attachments.length ? data.attachments.length + ' 个' : '-']
-    ];
-    if (data.pcUrl || data.mobileUrl) pairs.push(['链接', data.pcUrl || data.mobileUrl]);
-    pairs.push(['消息ID', data.msgId || msgId]);
-    pairs.push(['收件箱ID', inboxId]);
-    Out.printKeyValues(pairs);
-
-    if (data.content) {
-      Out.printSection('正文');
-      process.stdout.write(data.content + '\n');
-    }
-    if (data.attachments.length) {
-      Out.printSection('附件');
-      Out.printTable(
-        ['文件名', '类型', '大小'],
-        data.attachments.map(function (item) {
-          return [item.name || '-', item.type || '-', formatBytes(item.size)];
-        })
-      );
-    }
-    return;
-  }
-
-  throw new CUCError(CODES.INVALID_PARAM, '未知消息命令：' + sub);
+  return run(client, flags, positionals);
 }
 
-module.exports = { handleMessage, messageHelpText };
+module.exports = { handleMessage };

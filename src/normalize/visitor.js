@@ -79,8 +79,6 @@ function normalizeVisitorInviteConfig(row) {
 
 module.exports = {
   VISITOR_STATUS_LABELS,
-  VISITOR_SOURCE_LABELS,
-  VISITOR_PERIOD_LABELS,
   normalizeVisitorAppointment,
   normalizeVisitorInviteConfig
 };

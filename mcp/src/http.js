@@ -420,7 +420,5 @@ function createHttpServer(options) {
 
 module.exports = {
   createHttpServer,
-  isAuthorized,
-  readKey,
-  MAX_BODY_BYTES
+  readKey
 };

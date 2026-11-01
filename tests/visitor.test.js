@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { normalizeVisitorAppointment, normalizeVisitorInviteConfig } = require('../src/normalize');
 const { maskIdNumber, maskPhone, maskPlate } = require('../src/privacy');
 const { isAuthError } = require('../src/apps-portal');
-const { resolveVisitorStatus, STATUS_LABELS } = require('../src/visitor');
+const { VisitorClient, resolveVisitorStatus, STATUS_LABELS } = require('../src/visitor');
 
 test('访客手机号、证件号与车牌脱敏：已脱敏保持原样', function () {
   assert.equal(maskPhone('13800000000'), '138****0000');
@@ -102,4 +102,18 @@ test('访客接口鉴权错误与权限错误区分', function () {
   assert.equal(isAuthError({ status: 200, json: { code: 4000, msg: '访客身份校验失败或已过期' } }), true);
   assert.equal(isAuthError({ status: 200, json: { code: 4000, msg: '您没有执行该操作的权限。' } }), false);
   assert.equal(isAuthError({ status: 200, json: { code: 2000 } }), false);
+});
+
+test('按 ID 查找访客预约：逐页查找，找不到返回 null', async function () {
+  const client = new VisitorClient({});
+  const pages = [];
+  client.request = async function (path, params) {
+    pages.push(params.page);
+    const items = params.page === 1 ? [{ id: 1 }] : [{ id: 2061549 }];
+    return { data: { total: 60, items: items } };
+  };
+  const found = await client.find(2061549);
+  assert.equal(found.id, 2061549);
+  assert.deepEqual(pages, [1, 2]);
+  assert.equal(await client.find(404), null);
 });

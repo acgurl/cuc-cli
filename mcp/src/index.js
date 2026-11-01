@@ -251,8 +251,5 @@ module.exports = {
   loadConfig,
   loadHttpConfig,
   createMcp,
-  CANCEL_CODE,
-  DEFAULT_HTTP_HOST,
-  DEFAULT_HTTP_PORT,
-  DEFAULT_HEARTBEAT_MS
+  CANCEL_CODE
 };

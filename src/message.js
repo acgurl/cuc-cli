@@ -183,7 +183,7 @@ class MessageClient {
     const opts = options || {};
     const key = String(id);
     const appId = opts.appId || ALL_APP_ID;
-    const found = await findInPages(async function (page) {
+    const found = await findInPages(async (page) => {
       const data = await this.request('/user/msg', {
         appId: appId,
         current: page,
@@ -217,10 +217,6 @@ class MessageClient {
 }
 
 module.exports = {
-  BASE,
-  GATE,
-  LOGIN,
-  ALL_APP_ID,
   MessageClient,
   listParams,
   findApp
