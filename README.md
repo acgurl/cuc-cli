@@ -547,6 +547,8 @@ npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测
 
 pre-commit 钩子位于 `.githooks/pre-commit`，暂存了 `.js` 或 `package.json` 变更时运行 `npm test`，测试不通过则中止提交。
 
+GitHub Actions（`.github/workflows/ci.yml`）在推送到 `main` 和 PR 时运行同样的 `npm test`：Ubuntu 覆盖 Node 22.4.0（engines 最低版本）、22、24，另加 Windows + Node 24；并单独跑 `npm run check:pii` 全量扫描疑似个人信息。
+
 测试覆盖 CAS 密码加密、校园卡 AES/RSA 加解密与响应解包、Cookie 作用域与持久化、HTTP 重定向与 Cookie 回放、页面字段解析、课表/教务/校园卡/畅课/活动/消息/访客/图书馆归一化、馆藏检索 OPAC 与 WAF Cookie、无头自动刷新与并发锁、活动令牌与日历范围、消息列表参数、CLI 参数解析、HTTP 服务鉴权与转发，以及 MCP 工具映射、协议处理与 HTTP/SSE 传输。
 
 目录：
