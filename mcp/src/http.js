@@ -120,6 +120,7 @@ function setCorsHeaders(res, origin) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
   res.setHeader('Access-Control-Max-Age', '600');
+  res.setHeader('Access-Control-Allow-Private-Network', 'true');
 }
 
 function createHttpServer(options) {
