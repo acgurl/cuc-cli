@@ -35,10 +35,14 @@ test('RSA 封装 idserial：裸 Base64 DER SPKI 可被私钥解开', function ()
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });
   const spki = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
   const sealed = sealIdserial('ID-0001', spki);
-  const aesKey = crypto.privateDecrypt(
-    { key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
+  // 部分 Node 版本（如 22.4.0）禁止 PKCS#1 v1.5 私钥解密，这里无填充解密后手动剥离 00 02 … 00 填充。
+  const block = crypto.privateDecrypt(
+    { key: privateKey, padding: crypto.constants.RSA_NO_PADDING },
     Buffer.from(sealed.aesKey, 'base64')
-  ).toString('utf8');
+  );
+  assert.equal(block[0], 0x00);
+  assert.equal(block[1], 0x02);
+  const aesKey = block.subarray(block.indexOf(0x00, 2) + 1).toString('utf8');
   const inner = JSON.parse(aesEcbDecryptBase64(sealed.data, aesKey));
   assert.equal(inner.idserial, 'ID-0001');
 });
