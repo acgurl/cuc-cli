@@ -12,6 +12,7 @@ const { handleMessage } = require('./commands/message');
 const { handleVisitor } = require('./commands/visitor');
 const { handleLms, LMS_USAGE } = require('./commands/lms');
 const { handleLibrary, LIBRARY_USAGE } = require('./commands/library');
+const { handleRoom, ROOM_USAGE } = require('./commands/room');
 const { BOOLEAN_FLAGS } = require('./flags');
 const { version: VERSION } = require('../package.json');
 
@@ -115,6 +116,9 @@ function helpText() {
     '图书馆（ilib.cuc.edu.cn）',
     ...LIBRARY_USAGE,
     '',
+    '空闲教室（workflow.cuc.edu.cn）',
+    ...ROOM_USAGE,
+    '',
     '通用选项',
     '  --json                         输出 JSON（个人身份字段默认脱敏）',
     '  --no-color                     关闭颜色',
@@ -151,7 +155,9 @@ const COMMANDS = {
   visit: function (positionals, flags) { return handleVisitor(positionals, flags); },
   lms: function (positionals, flags) { return handleLms(positionals, flags); },
   lib: function (positionals, flags) { return handleLibrary(positionals, flags); },
-  library: function (positionals, flags) { return handleLibrary(positionals, flags); }
+  library: function (positionals, flags) { return handleLibrary(positionals, flags); },
+  room: function (positionals, flags) { return handleRoom(positionals, flags); },
+  classroom: function (positionals, flags) { return handleRoom(positionals, flags); }
 };
 
 async function dispatch(parsed) {

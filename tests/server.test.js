@@ -63,6 +63,14 @@ test('buildArgv 把路径映射为命令、把查询参数映射为选项', func
     buildArgv(url('/lib/book/show/01h0445426')),
     ['lib', 'book', 'show', '01h0445426', '--json']
   );
+  assert.deepStrictEqual(
+    buildArgv(url('/room/free?date=2026-11-04&period=5-8')),
+    ['room', 'free', '--date', '2026-11-04', '--period', '5-8', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/room/show?room=一教104&date=2026-11-04')),
+    ['room', 'show', '--room', '一教104', '--date', '2026-11-04', '--json']
+  );
   assert.throws(function () { buildArgv(url('/lib/book/auth')); }, /需要在本机交互执行/);
   assert.throws(function () { buildArgv(url('/library/book/auth')); }, /需要在本机交互执行/);
   assert.throws(function () { buildArgv(url('/lib/book/auth/extra')); }, /需要在本机交互执行/);

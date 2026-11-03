@@ -199,6 +199,24 @@ cuc lib book show 01h0445426
 
 实时馆情来自图书馆门户的公开数据源，单个模块偶发上游错误时会在 stderr 提示，其余字段仍会正常输出。`cuc login --web` 会在登录后自动后台刷新馆藏检索 Cookie；`cuc lib book search` / `book show` 发现 Cookie 失效也会自动无头刷新。需要排查时可运行 `cuc lib book auth --show` 打开可见浏览器。Cookie 保存在 `~/.cuc-cli/opac.json`，与统一认证会话分离。
 
+### 空闲教室
+
+对接 `workflow.cuc.edu.cn` 的「教室借用预约」专题（融合门户里的「空闲教室查询」），只读查看立德楼（1教）与博学楼（48教）各教室的分时段占用状态。该服务需要单独登录，CLI 会复用统一认证会话自动完成，不会发起预约。
+
+| 命令 | 说明 |
+| --- | --- |
+| `cuc room show ROOM [--date DATE] [--period SPEC]` | 指定教室各节次状态；`ROOM` 支持关键词，如 `一教104`、`48教512` |
+| `cuc room free [--date DATE] [--building TEXT] [--period SPEC] [--room TEXT]` | 列出空闲教室；不传 `--period` 时要求全天各节次都空闲 |
+
+```bash
+cuc room show 一教104 --date 2026-11-04
+cuc room show 48教512 --date 2026-11-04 --period 5-6
+cuc room free --date 2026-11-04 --period 5-8
+cuc room free --date 2026-11-04 --building 48教 --period 5
+```
+
+状态含义与网页一致：`可预约`、`未开放`、`已过期`、`约满`、`已禁用`。`--period` 支持 `5`、`5-8`、`5,6,7`；`--building` 按楼栋或分组匹配。该接口只提供借用占用状态，不包含具体课程名称；今天已过去的节次会显示为已过期，当天通常无法再预约。
+
 ### 校园卡
 
 对接 `pcard.cuc.edu.cn` 一卡通服务大厅，只读查询余额、账单与消费流水。
@@ -374,6 +392,8 @@ curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/db/show/6"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/news?size=5"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/book/search?keyword=传播学&size=5"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/book/show/01h0445426"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/room/free?date=2026-11-04&period=5-8"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/room/show?room=一教104&date=2026-11-04"
 ```
 
 映射规则：
@@ -405,7 +425,7 @@ WantedBy=multi-user.target
 
 ### MCP 客户端
 
-`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 9 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
+`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 11 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
 
 默认使用 stdio，由客户端拉起：
 
@@ -537,6 +557,14 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 - 馆藏检索的 WAF Cookie 单独保存在 `~/.cuc-cli/opac.json`，与统一认证会话分离；`cuc logout` 不会删除它
 - 书目详情与馆藏表格由服务端 HTML 渲染，页面改版可能导致解析失败
 - 个人借阅、续借、预约等 OPAC 登录功能未接入
+
+**空闲教室**
+
+- 依赖 `workflow.cuc.edu.cn` 预约系统的 `api/topic/resource-list` 与 `site/batch/calendar` 接口，上游改版后可能需要更新
+- 只覆盖当前开放的立德楼（1教）与博学楼（48教）；其他教学楼未在预约系统中开放
+- 只返回借用占用状态，不含课程名称；课程信息需要以教务系统为准
+- 首次查询会走一次统一认证跳转，随后保存预约系统 Cookie；统一认证过期后需重新 `cuc login`
+- 单个教室分组的日历接口响应较慢，查询全部楼栋通常需要十几秒
 
 ## 开发
 

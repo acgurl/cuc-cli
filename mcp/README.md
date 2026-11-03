@@ -161,6 +161,7 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 | `cuc_lms` | `courses` / `todo` / `notices` / `notice` / `scores` / `exams` / `course` / `public` | `term`、`course`、`page`、`size`、`all`、`id`、`search` |
 | `cuc_library` | `status` / `db` / `news` | `type`、`search`、`page`、`size`、`id` |
 | `cuc_library_book` | `search` / `show` | `keyword`、`field`、`page`、`size`、`id` |
+| `cuc_room` | `free` / `show` | `date`、`building`、`period`、`room` |
 | `cuc_request` | - | `path`、`query`（高级用法，直接调用只读接口） |
 
 所有工具返回的个人身份字段（姓名、学号、手机号、证件号、车牌等）默认脱敏；`--show-pii` / `CUC_SHOW_PII` 只在本机终端生效，MCP 与 HTTP 接口不会返回原文。`cuc_status` 只返回会话可用性，不返回登录用户名。
@@ -171,6 +172,7 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 - `cuc_activity` 的 `calendar` 传 `month`（`YYYY-MM`），或同时传 `start` 与 `end`。
 - `cuc_activity` 的 `status`：`registered`（默认）/ `waitlist` / `completed` / `all`。
 - `cuc_visitor` 的 `status`：`pending` / `approved` / `rejected` / `cancelled` / `entered` / `left` / `expired` / `all`。
+- `cuc_room` 的 `show` 必须传 `room`；`free` 的 `period` 支持 `5`、`5-8`、`5,6,7`，`building` 按楼栋或分组匹配。
 - `cuc_card` 的 `source`：`auto`（默认）/ `bills` / `tx`。
 - `cuc_card` 的 `type`：`all` / `consumption` / `recharge` / `subsidy` / `transfer`。
 - `cuc_message` 的 `filter`：`all` / `unread` / `collected`。

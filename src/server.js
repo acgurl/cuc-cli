@@ -14,7 +14,8 @@ const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
 const ALLOWED_ROOTS = new Set([
   'status', 'tt', 'timetable', 'jw', 'card', 'activity', 'act',
-  'msg', 'message', 'inbox', 'visitor', 'visit', 'lms', 'lib', 'library'
+  'msg', 'message', 'inbox', 'visitor', 'visit', 'lms', 'lib', 'library',
+  'room', 'classroom'
 ]);
 
 // 交互式或改变身份的参数不允许从网络传入。
@@ -46,7 +47,9 @@ const INDEX = {
     'GET /lib/db/show/6',
     'GET /lib/news?size=10',
     'GET /lib/book/search?keyword=传播学&size=10',
-    'GET /lib/book/show/01h0445426'
+    'GET /lib/book/show/01h0445426',
+    'GET /room/free?date=2026-11-04&period=5-8',
+    'GET /room/show?room=一教104&date=2026-11-04'
   ],
   note: '只读；login/logout 与 --show-pii 不暴露；个人身份字段默认脱敏；响应为 CLI --json 的输出'
 };

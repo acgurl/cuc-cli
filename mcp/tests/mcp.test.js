@@ -11,7 +11,7 @@ test('工具列表覆盖全部只读命令', function () {
   const tools = listTools();
   assert.deepStrictEqual(
     tools.map(function (tool) { return tool.name; }),
-    ['cuc_status', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_request']
+    ['cuc_status', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_room', 'cuc_request']
   );
 
   const expected = {
@@ -23,7 +23,8 @@ test('工具列表覆盖全部只读命令', function () {
     cuc_visitor: ['my', 'pending', 'show', 'info'],
     cuc_lms: ['courses', 'todo', 'notices', 'notice', 'scores', 'exams', 'course', 'public'],
     cuc_library: ['status', 'db', 'news'],
-    cuc_library_book: ['search', 'show']
+    cuc_library_book: ['search', 'show'],
+    cuc_room: ['free', 'show']
   };
 
   Object.keys(expected).forEach(function (name) {
@@ -159,6 +160,18 @@ test('buildRequest 映射馆藏检索参数', function () {
   assert.throws(function () { buildRequest('cuc_library_book', { action: 'search', keyword: 'x', field: 'bad' }); }, /field 应为/);
 });
 
+test('buildRequest 映射空闲教室参数', function () {
+  assert.deepStrictEqual(
+    buildRequest('cuc_room', { action: 'free', date: '2026-11-04', building: '一教', period: '5-8' }),
+    { path: '/room/free', query: { date: '2026-11-04', building: '一教', period: '5-8' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_room', { action: 'show', room: '一教104', date: '2026-11-04' }),
+    { path: '/room/show', query: { room: '一教104', date: '2026-11-04' } }
+  );
+  assert.throws(function () { buildRequest('cuc_room', { action: 'show' }); }, /需要参数 room/);
+});
+
 test('buildRequest 拒绝非法工具、参数与取值', function () {
   assert.throws(function () { buildRequest('cuc_unknown', {}); }, /未知工具/);
   assert.throws(function () { buildRequest('cuc_timetable', {}); }, /action 应为/);
@@ -199,7 +212,7 @@ test('initialize 回显协议版本并声明工具能力', async function () {
 test('tools/list 返回全部工具，ping 返回空结果', async function () {
   const handle = createMcp({ request: async function () { return {}; } });
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 11);
+  assert.strictEqual(list.result.tools.length, 12);
   const ping = await handle({ jsonrpc: '2.0', id: 3, method: 'ping' });
   assert.deepStrictEqual(ping.result, {});
 });

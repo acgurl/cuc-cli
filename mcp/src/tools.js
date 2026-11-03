@@ -66,7 +66,10 @@ const PARAMS = {
   msgId: { type: 'string', flag: 'msg-id', description: '消息 ID（与收件箱 ID 不同时使用）' },
   app: { type: 'string', description: '应用名称或 ID' },
   filter: { type: 'string', enum: ['all', 'unread', 'collected'], description: '全部 / 未读 / 收藏' },
-  keyword: { type: 'string', description: '搜索关键词' }
+  keyword: { type: 'string', description: '搜索关键词' },
+  room: { type: 'string', description: '教室名称关键词，如 一教104、48教512' },
+  building: { type: 'string', description: '楼栋或分组关键词，如 一教、48教、立德楼' },
+  period: { type: 'string', description: '节次，如 5、5-8、5,6,7' }
 };
 
 const TOOLS = [
@@ -196,6 +199,15 @@ const TOOLS = [
     actions: {
       search: { keyword: true, field: 'bookField', page: 'page', size: 'size' },
       show: { id: true }
+    }
+  },
+  {
+    name: 'cuc_room',
+    description: '空闲教室查询（workflow.cuc.edu.cn 教室借用预约系统，仅立德楼1教与博学楼48教）。action：free（列出所选时段空闲的教室，可选 date、building、period、room）、show（指定教室各节次状态，需要 room，可选 date、period）。状态含空闲、未开放、已过期、已约满；不包含课程名称。',
+    path: ['room'],
+    actions: {
+      free: { date: 'date', building: 'building', period: 'period', room: 'room' },
+      show: { room: true, date: 'date', period: 'period' }
     }
   },
   {
