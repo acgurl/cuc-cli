@@ -169,6 +169,10 @@ function captchaPath() {
   return path.join(homeDir(), 'captcha.png');
 }
 
+function qrCodePath() {
+  return path.join(homeDir(), 'qrcode.jpg');
+}
+
 module.exports = {
   homeDir,
   ensureHome,
@@ -185,5 +189,6 @@ module.exports = {
   clearOpacCookies,
   loadConfig,
   saveConfig,
-  captchaPath
+  captchaPath,
+  qrCodePath
 };

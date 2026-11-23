@@ -60,8 +60,11 @@ function helpText() {
     '用法：cuc <命令> [选项]',
     '',
     '登录',
-    '  cuc login                      密码登录（默认）',
-    '  cuc login --web                打开独立浏览器登录（支持扫码/短信/滑块）',
+    '  cuc login [--open]             微信扫码登录（默认，终端直接显示二维码，--open 同时打开图片）',
+    '  cuc login --web [--headless|--show] [--cdp-url URL] [--no-open] [--keep]',
+    '                                 浏览器登录（支持滑块/短信验证；无桌面/Termux 自动无头并调起默认浏览器）',
+    '  cuc login --password [--user 学号] [--password-stdin]',
+    '                                 密码登录（新设备可能触发滑块/二次验证，建议优先扫码或 --web）',
     '  cuc logout                     清除本地会话',
     '  cuc status                     查看登录状态',
     '',
@@ -131,6 +134,8 @@ function helpText() {
     '  CUC_USERNAME   登录用户名',
     '  CUC_PASSWORD   密码（非交互环境）',
     '  CUC_BROWSER    浏览器可执行文件路径',
+    '  CUC_CDP_URL    复用的浏览器远程调试地址（如 http://127.0.0.1:9222 或 ws://...）',
+    '  CUC_CDP_PORT   自动探测的本机调试端口（默认 9222，设为 0 关闭）',
     '  CUC_SHOW_PII   设为 1 时在本地终端显示原文，等同 --show-pii',
     '',
     '学期代码格式：YYYY-YYYY-1 / YYYY-YYYY-2'
@@ -183,7 +188,7 @@ function handleError(error) {
   if (error instanceof CUCError) {
     Out.printError(error.message);
     if (error.code === CODES.AUTH_REQUIRED) {
-      Out.printStatus('提示：cuc login 密码登录，或 cuc login --web 网页登录');
+      Out.printStatus('提示：运行 cuc login（微信扫码）或 cuc login --web（网页登录）');
     }
     if (error.details && error.details.loginUrl) Out.printStatus('登录地址：' + error.details.loginUrl);
     process.exitCode = exitCodeFor(error);

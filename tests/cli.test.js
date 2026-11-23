@@ -19,6 +19,20 @@ test('短选项与密码 stdin', function () {
   const parsed = parseArgs(['login', '--password-stdin', '-h']);
   assert.equal(parsed.flags['password-stdin'], true);
   assert.equal(parsed.flags.help, true);
+
+  const web = parseArgs(['login', '--web', '--headless', '--no-open', '--cdp-url', 'http://127.0.0.1:9222']);
+  assert.equal(web.flags.web, true);
+  assert.equal(web.flags.headless, true);
+  assert.equal(web.flags['no-open'], true);
+  assert.equal(web.flags['cdp-url'], 'http://127.0.0.1:9222');
+
+  const qr = parseArgs(['login', '--qr', '--open']);
+  assert.equal(qr.flags.qr, true);
+  assert.equal(qr.flags.open, true);
+
+  const pwd = parseArgs(['login', '--password', '--user', '20260001']);
+  assert.equal(pwd.flags.password, true);
+  assert.equal(pwd.flags.user, '20260001');
 });
 
 test('带值选项缺少值时报错，而不是把 true 当数字', function () {

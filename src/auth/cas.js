@@ -84,7 +84,7 @@ async function loginWithPassword(options) {
     if (parsed.captchaSwitch !== '1') {
       throw new CUCError(
         CODES.AUTH_REQUIRED,
-        '本次登录需要滑块验证码，终端无法完成。请改用网页登录：cuc login --web',
+        '本次登录需要滑块验证码，终端无法完成。请改用微信扫码（cuc login）或网页登录（cuc login --web）',
         { loginUrl: loginUrl }
       );
     }
@@ -96,8 +96,8 @@ async function loginWithPassword(options) {
     ensureHome();
     const file = captchaPath();
     fs.writeFileSync(file, buffer, { mode: 0o600 });
-    openFile(file);
-    captcha = String(await opts.onCaptcha({ file: file })).trim();
+    const opened = await openFile(file);
+    captcha = String(await opts.onCaptcha({ file: file, opened: !!(opened && opened.opened) })).trim();
     if (!captcha) throw new CUCError(CODES.CANCELLED, '未输入验证码');
   }
 
@@ -109,6 +109,7 @@ async function loginWithPassword(options) {
   body.set('_eventId', 'submit');
   body.set('cllt', 'userNameLogin');
   body.set('dllt', 'generalLogin');
+  body.set('rememberMe', 'true');
   if (captcha) body.set('captcha', captcha);
 
   const response = await http.request(loginUrl, {
@@ -127,7 +128,7 @@ async function loginWithPassword(options) {
   if (looksLikeSecondFactor(response.url)) {
     throw new CUCError(
       CODES.AUTH_REQUIRED,
-      '统一认证要求二次验证，终端无法完成。请改用网页登录：cuc login --web',
+      '统一认证要求新设备/二次验证，终端无法完成。请改用微信扫码（cuc login）或网页登录（cuc login --web）',
       { loginUrl: loginUrl }
     );
   }
@@ -136,7 +137,7 @@ async function loginWithPassword(options) {
   if (onLoginPage || (isLoginHtml(html) && !jar.has('bkjw.cuc.edu.cn'))) {
     const message = extractLoginError(html) || '登录失败，请检查账号或密码';
     if (/验证码|滑动|滑块/.test(message)) {
-      throw new CUCError(CODES.AUTH_REQUIRED, message + '。请改用网页登录：cuc login --web', { loginUrl: loginUrl });
+      throw new CUCError(CODES.AUTH_REQUIRED, message + '。请改用微信扫码（cuc login）或网页登录（cuc login --web）', { loginUrl: loginUrl });
     }
     throw new CUCError(CODES.AUTH_FAILED, message);
   }

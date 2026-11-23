@@ -36,10 +36,13 @@ node bin/cuc.js --help
 ## 快速开始
 
 ```bash
-# 密码登录（交互输入密码，不落盘）
+# 微信扫码登录（默认，纯终端显示二维码，无需浏览器与密码）
 cuc login
 
-# 网页登录：打开独立 Edge 窗口，登录完成后自动抓取会话
+# 微信扫码并同时用看图软件打开二维码图片
+cuc login --open
+
+# 网页登录：打开独立浏览器窗口，支持滑块/短信验证
 cuc login --web
 
 cuc status
@@ -76,35 +79,48 @@ cuc visitor info
 
 | 命令 | 说明 |
 | --- | --- |
-| `cuc login` | 密码登录，默认使用当前配置的用户名 |
-| `cuc login --web` | 打开独立浏览器窗口登录，登录后在后台完成图书馆人机检测 |
-| `cuc login --web --keep` | 登录成功后保留浏览器窗口 |
-| `cuc login --user 学号` | 指定用户名 |
-| `echo '密码' \| cuc login --password-stdin` | 非交互登录 |
+| `cuc login` | 微信扫码登录（默认），终端直接渲染二维码并保存官方原图，无需浏览器 |
+| `cuc login --open` | 微信扫码登录，同时调用系统看图软件打开二维码图片 |
+| `cuc login --web` | 浏览器登录；默认优先复用已有浏览器，无图形环境/Termux 自动切无头并调起默认浏览器 |
+| `cuc login --headless` | 强制使用无头浏览器 + 本地交互桥接页登录，并自动调起系统/安卓默认浏览器 |
+| `cuc login --web --cdp-url URL` | 显式复用指定远程调试端点（如 `http://127.0.0.1:9222` 或 `ws://...`） |
+| `cuc login --web --no-open` | 开启本地桥接页时只输出 URL，不自动打开浏览器（适合 SSH 端口转发） |
+| `cuc login --web --show` | 强制打开可见桌面浏览器窗口 |
+| `cuc login --web --keep` | 登录成功后保留自启动的浏览器窗口 |
+| `cuc login --password [--user 学号]` | 密码登录（新设备可能触发滑块/二次验证，建议优先微信扫码或 `--web`） |
+| `echo '密码' \| cuc login --password-stdin` | 非交互密码登录 |
 | `cuc logout` | 清除本地保存的会话 |
 | `cuc status [--json]` | 检查统一认证与课表 / 校园卡 / 畅课 / 活动平台 / 消息中心 / 访客门户会话是否有效 |
 
-密码登录流程：
+微信扫码登录流程（默认）：
+
+1. 初始化统一认证会话并访问 `combinedLogin.do?type=weixin`，获取微信开放平台 `qrconnect` 授权地址与 `uuid`；
+2. 终端直接渲染字符二维码，同时将官方原图保存到 `~/.cuc-cli/qrcode.jpg`（加 `--open` 可自动打开图片）；
+3. 长轮询 `lp.open.weixin.qq.com` 等待扫码与手机端确认，二维码过期（`402`）时自动刷新；
+4. 确认后跟随 `/authserver/callback` 完成统一认证，并行建立课表、校园卡、消息中心、活动平台与畅课会话；
+5. 需确保扫码微信号已绑定学校统一身份认证；未绑定用户可使用 `cuc login --web`。
+
+密码登录流程（`cuc login --password`）：
 
 1. 拉取 CAS 登录页，解析 `execution` 与 `pwdEncryptSalt`；
-2. 按页面脚本的规则用 AES-128-CBC 加密密码；
+2. 按页面脚本的规则用 AES-128-CBC 加密密码并勾选 7 天免登录；
 3. 提交登录表单，跟随 CAS → `bkjw` 的票据跳转；
 4. 再访问 `pcard` 的 CAS 入口，建立校园卡会话；
 5. 通过消息中心入口建立 `i.cuc.edu.cn` 会话，并换取 `apps.cuc.edu.cn` 的 JWT（活动平台与访客门户共用）；
 6. 经 `identity.courses.cuc.edu.cn` 的 Keycloak CAS broker 建立畅课会话；
 7. 把各站点的 Cookie 与令牌保存到本地。
 
-如果 CAS 要求滑块验证码或二次认证，终端无法完成，会提示改用 `cuc login --web`。
+如果 CAS 要求滑块验证码或新设备二次认证，终端无法完成，会提示改用 `cuc login`（微信扫码）或 `cuc login --web`。
 
 网页登录流程：
 
-1. 用独立 profile 启动 Edge（找不到时可设 `CUC_BROWSER` 指定 Chrome/Edge）；
-2. 等待你在窗口里完成登录；
-3. 检测到 CAS 登录 Cookie 后，自动打开课表、校园卡与消息中心页面建立会话；
-4. 登录完成后在后台用无头浏览器通过图书馆人机检测，并保存馆藏检索 Cookie；
-5. 抓取 Cookie 并关闭窗口（除非 `--keep`）。
+1. 默认按优先级复用已有浏览器：`--cdp-url` / `CUC_CDP_URL` → 本项目专用 profile 已存活实例 → 本机默认调试端口（`CUC_CDP_PORT`，默认 `9222`）；复用外部浏览器时登录后仅关闭新建标签页，不关闭原浏览器；
+2. 无可复用浏览器时按需启动 Chromium/Edge/Chrome（自动搜索常见路径、`$PATH`、Termux `$PREFIX/bin` 与 Playwright 缓存，找不到时可设 `CUC_BROWSER`）；桌面端默认开可见窗口，Termux / 无桌面 Linux / `--headless` 自动启动无头浏览器；
+3. 无头或无桌面环境下，CLI 在 `127.0.0.1` 启动带随机一次性令牌的本地交互桥接页，并通过 `termux-open-url` / `am start` / `xdg-open` / `open` / `start` 调起安卓或系统默认浏览器（支持密码、滑块拖拽、短信与扫码），SSH 环境也可加 `--no-open` 配合端口转发访问；
+4. 检测到 CAS 登录 Cookie 后，自动建立课表、校园卡、消息中心、活动平台与畅课会话，并在后台通过图书馆人机检测；
+5. 抓取 Cookie 并关闭临时标签页/自启动窗口（除非 `--keep`）。
 
-专用 profile 位于 `~/.cuc-cli/browser-profile`，下次网页登录会复用它。
+Termux 环境首次使用前需安装 Chromium（`pkg install x11-repo && pkg install chromium`），或通过 `--cdp-url` / `CUC_CDP_URL` 复用其他设备上的浏览器调试端口。专用 profile 位于 `~/.cuc-cli/browser-profile` 与 `~/.cuc-cli/browser-profile-headless`，下次网页登录会复用它。
 
 会话保持：
 
@@ -491,7 +507,9 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 | `CUC_CLI_HOME` | 配置与会话目录，默认 `~/.cuc-cli` |
 | `CUC_USERNAME` | 登录用户名 |
 | `CUC_PASSWORD` | 密码，仅建议在受控的非交互环境使用 |
-| `CUC_BROWSER` | Edge / Chrome 可执行文件路径 |
+| `CUC_BROWSER` | Edge / Chrome / Chromium 可执行文件路径 |
+| `CUC_CDP_URL` | 复用的浏览器远程调试地址（如 `http://127.0.0.1:9222` 或 `ws://...`） |
+| `CUC_CDP_PORT` | 自动探测的本机调试端口，默认 `9222`；设为 `0` 关闭自动探测 |
 | `CUC_OPAC_AUTO_AUTH` | 设为 `0` 或 `false` 时关闭馆藏检索 WAF Cookie 的按需自动刷新 |
 | `CUC_SHOW_PII` | 设为 `1` 时在本机终端显示个人身份字段原文，等同 `--show-pii`；HTTP/MCP 不生效 |
 | `CUC_SERVER_KEY` | HTTP 服务的 API Key；未设置时 `cuc-server` 拒绝启动 |
@@ -587,7 +605,8 @@ bin/cuc-server.js       HTTP 服务入口
 src/cli.js              命令解析与输出编排
 src/server.js           HTTP 转发与 API Key 鉴权
 src/auth/cas.js         CAS 密码登录
-src/auth/browser.js     独立 Edge + CDP 网页登录
+src/auth/browser.js     浏览器发现、CDP 复用与无头/可见网页登录
+src/auth/bridge.js      无头浏览器本地交互桥接服务（支持 Termux / 纯命令行）
 src/auth/session.js     会话检查
 src/timetable.js        课表客户端
 src/bkjw.js             金智 jwapp 通用客户端（会话重建、应用角色）

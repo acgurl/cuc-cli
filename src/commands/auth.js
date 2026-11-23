@@ -2,10 +2,12 @@
 
 const Out = require('../output');
 const { CUCError, CODES } = require('../errors');
-const { promptText, promptHidden } = require('../prompt');
+const { promptText, promptHidden, openFile } = require('../prompt');
 const { loadConfig, saveConfig, loadSession, saveSession, clearSession, sessionPath } = require('../store');
 const { loginWithPassword } = require('../auth/cas');
+const { loginWithWechat } = require('../auth/wechat');
 const { loginWithBrowser } = require('../auth/browser');
+const { renderQrTerminal } = require('../qrcode');
 const { refreshOpacCookies, opacAutoAuthEnabled } = require('../opac-auth');
 const { inspectSession, persistRefreshed } = require('../auth/session');
 const { TimetableClient } = require('../timetable');
@@ -65,11 +67,76 @@ async function prepareLoginSession(result) {
   return tokens ? { activity: tokens } : null;
 }
 
+function resolveLoginMode(flags, env) {
+  const f = flags || {};
+  const e = env || process.env;
+  const explicitWeb = !!(f.web || f.headless || f.show || f.keep || f['cdp-url']);
+  const explicitPassword = !!(f.password || f['password-stdin'] || f.user);
+  const explicitQr = !!(f.qr || f.open);
+
+  const active = [
+    explicitWeb && '--web',
+    explicitPassword && '--password',
+    explicitQr && '--qr'
+  ].filter(Boolean);
+  if (active.length > 1) {
+    throw new CUCError(CODES.INVALID_PARAM, '登录方式选项冲突（' + active.join(' / ') + ' 不能同时使用）');
+  }
+  if (explicitWeb) return 'web';
+  if (explicitPassword) return 'password';
+  if (explicitQr) return 'wechat';
+  if (e.CUC_PASSWORD) return 'password';
+  return 'wechat';
+}
+
 async function handleLogin(flags) {
   const config = loadConfig();
-  if (flags.web) {
+  if (flags.headless && flags.show) {
+    throw new CUCError(CODES.INVALID_PARAM, '--headless 与 --show 不能同时使用');
+  }
+
+  const mode = resolveLoginMode(flags);
+
+  if (mode === 'wechat') {
+    const result = await loginWithWechat({
+      onStatus: Out.printStatus,
+      onQrCode: async function (qr) {
+        process.stderr.write('\n' + renderQrTerminal(qr.confirmUrl, {
+          color: Out.isColorEnabled()
+        }) + '\n\n');
+        Out.printStatus('请使用微信扫一扫上方二维码并在手机上确认登录（按 Ctrl+C 取消）');
+        if (qr.imageFile) {
+          if (flags.open) {
+            const opened = await openFile(qr.imageFile);
+            if (opened && opened.opened) {
+              Out.printStatus('已同时打开二维码图片：' + qr.imageFile);
+            } else {
+              Out.printStatus('未能自动打开图片，可手动查看：' + qr.imageFile);
+            }
+          } else {
+            Out.printStatus('如终端无法清晰扫码，可打开图片：' + qr.imageFile + '（或运行 cuc login --open）');
+          }
+        }
+      }
+    });
+    const tokens = await prepareLoginSession(result);
+    saveSession(result.jar, {
+      source: 'wechat',
+      username: config.username || null,
+      tokens: tokens
+    });
+    Out.printWarnings(result.warnings || []);
+    Out.printSuccess('登录成功（微信扫码），会话已保存到 ' + sessionPath());
+    return;
+  }
+
+  if (mode === 'web') {
     const result = await loginWithBrowser({
       keep: !!flags.keep,
+      headless: !!flags.headless,
+      show: !!flags.show,
+      noOpen: !!flags['no-open'],
+      cdpUrl: flags['cdp-url'],
       onStatus: Out.printStatus
     });
     const tokens = await prepareLoginSession(result);
@@ -80,7 +147,11 @@ async function handleLogin(flags) {
     });
     if (opacAutoAuthEnabled()) {
       try {
-        await refreshOpacCookies({ headless: true, onStatus: Out.printStatus });
+        await refreshOpacCookies({
+          headless: true,
+          cdpUrl: flags['cdp-url'],
+          onStatus: Out.printStatus
+        });
         Out.printStatus('馆藏检索会话已保存');
       } catch (error) {
         Out.printWarning('馆藏检索人机检测未完成：' + error.message);
@@ -107,7 +178,11 @@ async function handleLogin(flags) {
     username: username,
     password: password,
     onCaptcha: async function (context) {
-      Out.printStatus('验证码图片已打开：' + context.file);
+      if (context.opened) {
+        Out.printStatus('验证码图片已打开：' + context.file);
+      } else {
+        Out.printStatus('未能自动打开验证码图片，请查看文件：' + context.file);
+      }
       return promptText('请输入验证码：');
     }
   });
@@ -175,9 +250,15 @@ function statusPayload(session, result, profile) {
   };
 }
 
+const SOURCE_LABELS = {
+  wechat: '微信扫码',
+  web: '网页登录',
+  password: '密码登录'
+};
+
 function printSession(result, session, profile) {
   const pairs = [
-    ['来源', session.source === 'web' ? '网页登录' : '密码登录'],
+    ['来源', SOURCE_LABELS[session.source] || session.source || '未知'],
     ['保存时间', session.updatedAt || '未知'],
     ['统一认证', result.sso ? Out.green('可用') : Out.red('不可用')]
   ];
@@ -208,7 +289,7 @@ async function handleStatus(flags) {
       Out.printJson({ loggedIn: false });
     } else {
       Out.printTitle('未登录');
-      Out.printStatus('运行 cuc login（密码）或 cuc login --web（网页）');
+      Out.printStatus('运行 cuc login（微信扫码）、cuc login --web（网页）或 cuc login --password（密码）');
     }
     return;
   }
@@ -234,4 +315,4 @@ async function handleStatus(flags) {
   printSessionErrors(result);
 }
 
-module.exports = { handleLogin, handleLogout, handleStatus, statusPayload };
+module.exports = { handleLogin, handleLogout, handleStatus, statusPayload, resolveLoginMode };

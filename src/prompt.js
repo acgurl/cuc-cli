@@ -71,21 +71,119 @@ function promptHidden(question) {
   });
 }
 
-function openFile(filePath) {
-  let command;
-  let args;
-  if (process.platform === 'win32') {
-    command = 'cmd';
-    args = ['/c', 'start', '', filePath];
-  } else if (process.platform === 'darwin') {
-    command = 'open';
-    args = [filePath];
-  } else {
-    command = 'xdg-open';
-    args = [filePath];
-  }
-  const child = spawn(command, args, { detached: true, stdio: 'ignore' });
-  child.unref();
+function isTermux(env, platform) {
+  const e = env || process.env;
+  const p = platform || process.platform;
+  if (p === 'android') return true;
+  if (e.TERMUX_VERSION || e.TERMUX_APK_RELEASE) return true;
+  return typeof e.PREFIX === 'string' && e.PREFIX.indexOf('com.termux') !== -1;
 }
 
-module.exports = { promptText, promptHidden, openFile };
+function isWsl(env, platform) {
+  const e = env || process.env;
+  const p = platform || process.platform;
+  return p === 'linux' && Boolean(e.WSL_DISTRO_NAME || e.WSL_INTEROP);
+}
+
+function hasGraphicalDisplay(env, platform) {
+  const e = env || process.env;
+  const p = platform || process.platform;
+  if (isTermux(e, p)) return false;
+  if (p === 'win32') return true;
+  if (p === 'darwin') return !e.SSH_CONNECTION && !e.SSH_TTY;
+  return Boolean(e.DISPLAY || e.WAYLAND_DISPLAY);
+}
+
+function openCandidates(target, options) {
+  const opts = options || {};
+  const env = opts.env || process.env;
+  const platform = opts.platform || process.platform;
+  const isUrl = opts.isUrl !== undefined ? !!opts.isUrl : /^https?:\/\//i.test(String(target || ''));
+
+  if (isTermux(env, platform)) {
+    if (isUrl) {
+      return [
+        { command: 'termux-open-url', args: [target] },
+        { command: 'am', args: ['start', '-a', 'android.intent.action.VIEW', '-d', target] },
+        { command: 'termux-open', args: [target] }
+      ];
+    }
+    return [
+      { command: 'termux-open', args: [target] },
+      { command: 'xdg-open', args: [target] }
+    ];
+  }
+
+  if (platform === 'win32') {
+    return [{ command: 'cmd', args: ['/c', 'start', '', target] }];
+  }
+  if (platform === 'darwin') {
+    return [{ command: 'open', args: [target] }];
+  }
+
+  const list = [];
+  if (isWsl(env, platform)) {
+    list.push({ command: 'wslview', args: [target] });
+    list.push({ command: 'cmd.exe', args: ['/c', 'start', '', target] });
+  }
+  list.push({ command: 'xdg-open', args: [target] });
+  return list;
+}
+
+function trySpawnDetached(command, args, spawnImpl) {
+  const runner = spawnImpl || spawn;
+  return new Promise(function (resolve) {
+    let settled = false;
+    function finish(ok) {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    }
+    let child;
+    try {
+      child = runner(command, args, { detached: true, stdio: 'ignore' });
+    } catch (error) {
+      finish(false);
+      return;
+    }
+    if (!child || typeof child.on !== 'function') {
+      finish(true);
+      return;
+    }
+    child.on('error', function () { finish(false); });
+    child.on('spawn', function () {
+      if (typeof child.unref === 'function') child.unref();
+      finish(true);
+    });
+  });
+}
+
+async function openTarget(target, options) {
+  const opts = options || {};
+  const candidates = openCandidates(target, opts);
+  for (let i = 0; i < candidates.length; i++) {
+    const ok = await trySpawnDetached(candidates[i].command, candidates[i].args, opts.spawn);
+    if (ok) return { opened: true, command: candidates[i].command };
+  }
+  return { opened: false, command: null };
+}
+
+function openUrl(url, options) {
+  return openTarget(url, Object.assign({}, options || {}, { isUrl: true }));
+}
+
+function openFile(filePath, options) {
+  return openTarget(filePath, Object.assign({}, options || {}, { isUrl: false }));
+}
+
+module.exports = {
+  promptText,
+  promptHidden,
+  openFile,
+  openUrl,
+  openTarget,
+  openCandidates,
+  isTermux,
+  isWsl,
+  hasGraphicalDisplay
+};

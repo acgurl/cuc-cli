@@ -66,7 +66,7 @@ class HttpClient {
           headers: headers,
           body: body,
           redirect: 'manual',
-          signal: AbortSignal.timeout(this.timeout)
+          signal: AbortSignal.timeout(opts.timeout || this.timeout)
         });
       } catch (error) {
         throw networkError(error, opts.label || '网络请求');

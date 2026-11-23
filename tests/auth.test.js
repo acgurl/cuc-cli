@@ -2,7 +2,31 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { statusPayload } = require('../src/commands/auth');
+const { statusPayload, resolveLoginMode } = require('../src/commands/auth');
+
+test('登录模式路由：默认微信扫码，兼容密码与网页登录选项并检测冲突', function () {
+  assert.equal(resolveLoginMode({}, {}), 'wechat');
+  assert.equal(resolveLoginMode({ qr: true }, {}), 'wechat');
+  assert.equal(resolveLoginMode({ open: true }, {}), 'wechat');
+  assert.equal(resolveLoginMode({ web: true }, {}), 'web');
+  assert.equal(resolveLoginMode({ headless: true }, {}), 'web');
+  assert.equal(resolveLoginMode({ show: true }, {}), 'web');
+  assert.equal(resolveLoginMode({ 'cdp-url': '9222' }, {}), 'web');
+  assert.equal(resolveLoginMode({ password: true }, {}), 'password');
+  assert.equal(resolveLoginMode({ user: '20260001' }, {}), 'password');
+  assert.equal(resolveLoginMode({ 'password-stdin': true }, {}), 'password');
+  assert.equal(resolveLoginMode({}, { CUC_PASSWORD: 'secret' }), 'password');
+  // 显式指定 --web 或 --qr 时不被环境变量 CUC_PASSWORD 干扰
+  assert.equal(resolveLoginMode({ web: true }, { CUC_PASSWORD: 'secret' }), 'web');
+  assert.equal(resolveLoginMode({ qr: true }, { CUC_PASSWORD: 'secret' }), 'wechat');
+
+  assert.throws(function () {
+    resolveLoginMode({ web: true, password: true }, {});
+  }, /冲突/);
+  assert.throws(function () {
+    resolveLoginMode({ qr: true, web: true }, {});
+  }, /冲突/);
+});
 
 test('status 输出不包含登录用户名与门户用户对象', function () {
   const payload = statusPayload(

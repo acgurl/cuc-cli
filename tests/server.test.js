@@ -96,6 +96,9 @@ test('buildArgv 不暴露登录与交互式选项', function () {
   assert.throws(function () { buildArgv(url('/tt/today?user=123')); }, /非法选项/);
   assert.throws(function () { buildArgv(url('/tt/today?show-pii=1')); }, /非法选项/);
   assert.throws(function () { buildArgv(url('/status?show-pii=1')); }, /非法选项/);
+  assert.throws(function () { buildArgv(url('/status?headless=1')); }, /非法选项/);
+  assert.throws(function () { buildArgv(url('/status?no-open=1')); }, /非法选项/);
+  assert.throws(function () { buildArgv(url('/status?cdp-url=http://127.0.0.1:9222')); }, /非法选项/);
 });
 
 test('buildArgv 拒绝非法路径与空选项值', function () {

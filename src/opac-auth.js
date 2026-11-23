@@ -100,6 +100,7 @@ async function refreshOpacCookies(options) {
           host: 'lib.cuc.edu.cn',
           headless: opts.headless !== false,
           keep: !!opts.keep,
+          cdpUrl: opts.cdpUrl,
           waitForCookies: ['wengine_new_ticket', 'JSESSIONID'],
           settleMs: opts.settleMs === undefined ? 1000 : opts.settleMs,
           timeoutMs: opts.timeoutMs || 30000,
