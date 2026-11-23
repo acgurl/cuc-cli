@@ -6,6 +6,10 @@ function setColor(enabled) {
   colorEnabled = !!enabled;
 }
 
+function isColorEnabled() {
+  return colorEnabled;
+}
+
 function ansi(code, text) {
   return colorEnabled ? '\u001b[' + code + 'm' + text + '\u001b[0m' : text;
 }
@@ -150,6 +154,7 @@ function signedMoney(value) {
 
 module.exports = {
   setColor,
+  isColorEnabled,
   bold,
   dim,
   red,
