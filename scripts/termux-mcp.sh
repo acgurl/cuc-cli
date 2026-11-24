@@ -89,10 +89,15 @@ MCP_LOG="${LOG_DIR}/cuc-mcp.log"
 
 SERVER_PID=""
 MCP_PID=""
+TAIL_PID=""
 
 cleanup() {
   local code=$?
   trap - INT TERM EXIT
+  if [[ -n "$TAIL_PID" ]] && kill -0 "$TAIL_PID" 2>/dev/null; then
+    kill "$TAIL_PID" 2>/dev/null || true
+    wait "$TAIL_PID" 2>/dev/null || true
+  fi
   if [[ -n "$MCP_PID" ]] && kill -0 "$MCP_PID" 2>/dev/null; then
     kill "$MCP_PID" 2>/dev/null || true
     wait "$MCP_PID" 2>/dev/null || true
@@ -106,6 +111,7 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
+echo "[1/3] 正在启动 cuc-server (${SERVER_HOST}:${SERVER_PORT})..."
 CUC_SERVER_HOST="$SERVER_HOST" \
 CUC_SERVER_PORT="$SERVER_PORT" \
 CUC_SERVER_KEY="$CUC_SERVER_KEY" \
@@ -136,6 +142,7 @@ check();
   exit 1
 fi
 
+echo "[2/3] 正在启动 cuc-mcp (${MCP_HOST}:${MCP_PORT})..."
 CUC_SERVER_URL="$CUC_SERVER_URL" \
 CUC_SERVER_KEY="$CUC_SERVER_KEY" \
 CUC_MCP_KEY="$CUC_MCP_KEY" \
@@ -169,6 +176,48 @@ check();
   cat "$MCP_LOG" >&2 || true
   exit 1
 fi
+
+echo "[3/3] 正在验证 MCP 鉴权与初始化接口..."
+VERIFY_MSG="$(node -e '
+const host = process.argv[1];
+const port = Number(process.argv[2]);
+const key = process.argv[3];
+(async () => {
+  const res = await fetch(`http://${host}:${port}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Accept": "application/json, text/event-stream",
+      "X-API-Key": key
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "termux-check", version: "1.0.0" }
+      }
+    })
+  });
+  if (!res.ok) {
+    console.error(`HTTP ${res.status}: ${await res.text()}`);
+    process.exit(1);
+  }
+  const text = await res.text();
+  const sid = res.headers.get("mcp-session-id") || "-";
+  console.log(`验证通过 (HTTP ${res.status}, session=${sid})`);
+})().catch((err) => {
+  console.error(err && err.message ? err.message : String(err));
+  process.exit(1);
+});
+' "$PROBE_HOST" "$MCP_PORT" "$CUC_MCP_KEY")" || {
+  echo "MCP 自检失败，日志如下:" >&2
+  cat "$SERVER_LOG" "$MCP_LOG" >&2 || true
+  exit 1
+}
+echo "$VERIFY_MSG"
 
 DISPLAY_HOST="$PROBE_HOST"
 if [[ "$MCP_HOST" == "0.0.0.0" ]]; then
@@ -222,7 +271,11 @@ cat <<EOF
 }
 EOF
 echo ""
-echo "按 Ctrl+C 停止服务..."
+echo "按 Ctrl+C 停止服务，以下为实时运行日志:"
+echo "--------------------------------------------------"
+
+tail -n +1 -f "$SERVER_LOG" "$MCP_LOG" &
+TAIL_PID=$!
 
 # 任一子进程退出则清理并退出
 while kill -0 "$SERVER_PID" 2>/dev/null && kill -0 "$MCP_PID" 2>/dev/null; do
