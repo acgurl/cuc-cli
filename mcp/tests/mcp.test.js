@@ -11,7 +11,7 @@ test('工具列表覆盖全部只读命令', function () {
   const tools = listTools();
   assert.deepStrictEqual(
     tools.map(function (tool) { return tool.name; }),
-    ['cuc_status', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_room', 'cuc_net', 'cuc_mail', 'cuc_request']
+    ['cuc_status', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_library_seat', 'cuc_library_space', 'cuc_room', 'cuc_net', 'cuc_mail', 'cuc_request']
   );
 
   const expected = {
@@ -24,6 +24,8 @@ test('工具列表覆盖全部只读命令', function () {
     cuc_lms: ['courses', 'todo', 'notices', 'notice', 'scores', 'exams', 'course', 'public'],
     cuc_library: ['status', 'db', 'news'],
     cuc_library_book: ['search', 'show'],
+    cuc_library_seat: ['list', 'my'],
+    cuc_library_space: ['list', 'my'],
     cuc_room: ['free', 'show'],
     cuc_net: ['status', 'devices', 'profile', 'mac', 'packages', 'suspension', 'auth-log', 'detail-log', 'pay-log'],
     cuc_mail: ['status', 'unread', 'folders', 'list', 'show']
@@ -162,6 +164,27 @@ test('buildRequest 映射馆藏检索参数', function () {
   assert.throws(function () { buildRequest('cuc_library_book', { action: 'search', keyword: 'x', field: 'bad' }); }, /field 应为/);
 });
 
+test('buildRequest 映射图书馆座位与空间参数', function () {
+  assert.deepStrictEqual(
+    buildRequest('cuc_library_seat', { action: 'list', date: '2026-11-26', floor: '5' }),
+    { path: '/lib/seats/list', query: { date: '2026-11-26', floor: '5' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_library_seat', { action: 'my', type: 'history', page: 2, size: 5 }),
+    { path: '/lib/seats/my', query: { type: 'history', page: 2, size: 5 } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_library_space', { action: 'list', date: '2026-11-27', venue: '图书馆', type: '研讨间', free: true }),
+    { path: '/lib/spaces/list', query: { date: '2026-11-27', venue: '图书馆', type: '研讨间', free: true } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_library_space', { action: 'my', type: 'reservations', page: 1, size: 10 }),
+    { path: '/lib/spaces/my', query: { type: 'reservations', page: 1, size: 10 } }
+  );
+  assert.throws(function () { buildRequest('cuc_library_seat', { action: 'my', type: 'bad' }); }, /type 应为/);
+  assert.throws(function () { buildRequest('cuc_library_space', { action: 'my', type: 'bad' }); }, /type 应为/);
+});
+
 test('buildRequest 映射空闲教室参数', function () {
   assert.deepStrictEqual(
     buildRequest('cuc_room', { action: 'free', date: '2026-11-04', building: '一教', period: '5-8' }),
@@ -246,7 +269,7 @@ test('initialize 回显协议版本并声明工具能力', async function () {
 test('tools/list 返回全部工具，ping 返回空结果', async function () {
   const handle = createMcp({ request: async function () { return {}; } });
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 14);
+  assert.strictEqual(list.result.tools.length, 16);
   const ping = await handle({ jsonrpc: '2.0', id: 3, method: 'ping' });
   assert.deepStrictEqual(ping.result, {});
 });

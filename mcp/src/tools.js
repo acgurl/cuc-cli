@@ -77,6 +77,22 @@ const PARAMS = {
     enum: ['all', 'account', 'product', 'package'],
     flag: 'type',
     description: '缴费记录类型：全部 / 账户充值 / 产品充值 / 套餐购买'
+  },
+  floor: { type: 'string', description: '楼层或区域关键词，如 2、3F、五层、自习' },
+  venue: { type: 'string', description: '空间场馆名称，默认 图书馆；传 all 查全部场馆' },
+  spaceType: { type: 'string', flag: 'type', description: '空间类型关键词，如 研讨间、视听间、静音舱' },
+  free: { type: 'boolean', description: '仅显示当前有可预约时段的空间' },
+  seatRecordType: {
+    type: 'string',
+    enum: ['all', 'current', 'history', 'breach'],
+    flag: 'type',
+    description: '座位记录类型：全部 / 当前与最近 / 历史 / 违约'
+  },
+  spaceRecordType: {
+    type: 'string',
+    enum: ['all', 'reservations', 'breach', 'black'],
+    flag: 'type',
+    description: '空间记录类型：全部 / 预约记录 / 违约 / 黑名单'
   }
 };
 
@@ -207,6 +223,24 @@ const TOOLS = [
     actions: {
       search: { keyword: true, field: 'bookField', page: 'page', size: 'size' },
       show: { id: true }
+    }
+  },
+  {
+    name: 'cuc_library_seat',
+    description: '图书馆座位预约只读查询（wxlib.cuc.edu.cn，复用统一认证）。action：list（各楼层/区域实时空座，可选 date、floor）、my（本人座位预约与违约记录，可选 type、page、size）。',
+    path: ['lib', 'seats'],
+    actions: {
+      list: { date: 'date', floor: 'floor' },
+      my: { type: 'seatRecordType', page: 'page', size: 'size' }
+    }
+  },
+  {
+    name: 'cuc_library_space',
+    description: '图书馆空间预约只读查询（rc.cuc.edu.cn，复用统一认证）。action：list（研讨间/视听间/静音舱可预约时段，可选 date、venue、type、room、free）、my（本人空间预约、违约与黑名单记录，可选 type、page、size）。',
+    path: ['lib', 'spaces'],
+    actions: {
+      list: { date: 'date', venue: 'venue', type: 'spaceType', room: 'room', free: 'free' },
+      my: { type: 'spaceRecordType', page: 'page', size: 'size' }
     }
   },
   {

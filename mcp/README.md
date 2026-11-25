@@ -161,6 +161,8 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 | `cuc_lms` | `courses` / `todo` / `notices` / `notice` / `scores` / `exams` / `course` / `public` | `term`、`course`、`page`、`size`、`all`、`id`、`search` |
 | `cuc_library` | `status` / `db` / `news` | `type`、`search`、`page`、`size`、`id` |
 | `cuc_library_book` | `search` / `show` | `keyword`、`field`、`page`、`size`、`id` |
+| `cuc_library_seat` | `list` / `my` | `date`、`floor`、`type`、`page`、`size` |
+| `cuc_library_space` | `list` / `my` | `date`、`venue`、`type`、`room`、`free`、`page`、`size` |
 | `cuc_room` | `free` / `show` | `date`、`building`、`period`、`room` |
 | `cuc_net` | `status` / `devices` / `profile` / `mac` / `packages` / `suspension` / `auth-log` / `detail-log` / `pay-log` | `from`、`to`、`type`、`page`、`size`、`all` |
 | `cuc_mail` | `status` / `unread` / `folders` / `list` / `show` | `folder`、`unread`、`search`、`page`、`size`、`all`、`id` |
@@ -183,6 +185,8 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 - `cuc_lms` 的 `exams` 默认只返回未结束的考试，`all` 为 `true` 时包含历史考试。
 - `cuc_library` 的 `db` action 不传 `id` 时列出数据库，传 `id` 时返回详情与访问入口；`type` 可选 `all`（默认）/ `chinese` / `foreign` / `trial`。
 - `cuc_library_book` 的 `search` action 必须传 `keyword`；`field` 可选 `all`（默认）/ `title` / `author` / `publisher` / `isbn` / `subject` / `classno` / `summary` / `pubdate`；`show` action 必须传 `id`。
+- `cuc_library_seat` 的 `list` 返回各楼层/区域实时空座（可选 `date`、`floor`）；`my` 返回本人座位预约与违约记录（`type` 可选 `all` / `current` / `history` / `breach`）。
+- `cuc_library_space` 的 `list` 返回空间可预约时段（可选 `date`、`venue`、`type`、`room`、`free`）；`my` 返回本人空间预约、违约与黑名单记录（`type` 可选 `all` / `reservations` / `breach` / `black`）。
 - 馆藏检索 Cookie 失效时会自动在后台无头刷新；如失败，可在本机运行 `cuc lib book auth --show` 通过可见浏览器排查。该命令不能通过 MCP 或 HTTP 远程触发。
 - `all` 为布尔值，开启后自动翻页获取全部结果。
 

@@ -4,11 +4,18 @@ const Out = require('../output');
 const { CUCError, CODES } = require('../errors');
 const { LibraryClient, DATABASE_TYPES } = require('../library');
 const { FIELD_MAP } = require('../library-opac');
+const { LibrarySeatClient, SEAT_RECORD_TYPES } = require('../library-seat');
+const { LibrarySpaceClient, SPACE_RECORD_TYPES } = require('../library-space');
 const { withOpacAutoAuth, refreshOpacCookies } = require('../opac-auth');
-const { parseIntegerFlag } = require('./helpers');
+const { requireSession } = require('../auth/session');
+const { parseIntegerFlag, persistSession } = require('./helpers');
 
 const LIBRARY_USAGE = [
   '  cuc lib status',
+  '  cuc lib seats [--date YYYY-MM-DD] [--floor FLOOR]',
+  '  cuc lib seats my [--type all|current|history|breach] [--page N] [--size N]',
+  '  cuc lib spaces [--date YYYY-MM-DD] [--venue NAME|all] [--type TEXT] [--room TEXT] [--free]',
+  '  cuc lib spaces my [--type all|reservations|breach|black] [--page N] [--size N]',
   '  cuc lib db [--type all|chinese|foreign|trial] [--search TEXT] [--page N] [--size N]',
   '  cuc lib db show ID',
   '  cuc lib news [--page N] [--size N]',
@@ -34,11 +41,12 @@ const STATUS_LABELS = {
 
 function libraryHelpText() {
   return [
-    '图书馆命令（ilib.cuc.edu.cn / lib.cuc.edu.cn）：'
+    '图书馆命令（ilib.cuc.edu.cn / lib.cuc.edu.cn / wxlib.cuc.edu.cn / rc.cuc.edu.cn）：'
   ].concat(LIBRARY_USAGE).concat([
     '',
     '  db 不带 ID 时列出数据库；带 ID 或 show ID 查看详情与访问入口',
     '  status、db、news 为公开只读接口，无需登录',
+    '  seats（座位预约）与 spaces（空间预约）复用统一认证会话（需先运行 cuc login）',
     '  馆藏检索 Cookie 失效时会自动后台刷新；--show 可打开可见浏览器排查'
   ]).join('\n') + '\n';
 }
@@ -353,12 +361,255 @@ async function handleBook(positionals, flags) {
   throw new CUCError(CODES.INVALID_PARAM, '未知馆藏检索命令：' + action);
 }
 
+function libClientFor(Client, tokenKey, session) {
+  return new Client({
+    jar: session.jar,
+    tokens: session.tokens && session.tokens[tokenKey],
+    onTokens: function (tokens) {
+      session.tokens = Object.assign({}, session.tokens || {}, { [tokenKey]: tokens });
+      persistSession(session);
+    },
+    onJarChange: function () {
+      persistSession(session);
+    }
+  });
+}
+
+function countText(value) {
+  return value === null || value === undefined ? '-' : String(value);
+}
+
+function slotListText(slots) {
+  if (!Array.isArray(slots) || !slots.length) return '无';
+  return slots.map(function (slot) {
+    return (slot.start || '?') + '-' + (slot.end || '?');
+  }).join('、');
+}
+
+function printSeatRecordTable(title, items) {
+  Out.printSection(title);
+  if (!items.length) {
+    Out.printStatus('（暂无记录）');
+    return;
+  }
+  Out.printTable(
+    ['日期', '时段', '位置', '座位', '状态', '凭证号'],
+    items.map(function (item) {
+      return [
+        item.date || '-',
+        item.timeRange || '-',
+        item.location || '-',
+        item.seatLabel || '-',
+        item.statusLabel || '-',
+        item.receipt || '-'
+      ];
+    })
+  );
+}
+
+async function seatsList(flags) {
+  const session = requireSession();
+  const client = libClientFor(LibrarySeatClient, 'libSeat', session);
+  const data = await client.areas({ date: flags.date, floor: flags.floor });
+  if (flags.json) return Out.printJson(data);
+
+  Out.printTitle(data.building + '实时空座 · ' + data.date);
+  Out.printKeyValues([
+    ['空余 / 总座', data.summary.freeSeats + ' / ' + data.summary.totalSeats],
+    ['在用 / 锁定', data.summary.usedSeats + ' / ' + data.summary.lockedSeats],
+    ['可选日期', data.availableDates.join('、') || '-']
+  ]);
+  if (!data.items.length) {
+    Out.printStatus('（没有匹配的楼层或区域）');
+    return;
+  }
+  Out.printTable(
+    ['楼层', '区域', '空闲', '总座', '锁定', '电源', '靠窗'],
+    data.items.map(function (item) {
+      return [
+        item.floorName || item.floorCode || '-',
+        item.name || '-',
+        countText(item.freeSeats),
+        countText(item.totalSeats),
+        countText(item.lockedSeats),
+        countText(item.powerSeats),
+        countText(item.windowSeats)
+      ];
+    }),
+    { aligns: ['left', 'left', 'right', 'right', 'right', 'right', 'right'] }
+  );
+}
+
+async function seatsMy(flags) {
+  const type = flags.type || 'all';
+  if (SEAT_RECORD_TYPES.indexOf(type) === -1) {
+    throw new CUCError(CODES.INVALID_PARAM, '--type 应为 ' + SEAT_RECORD_TYPES.join('、'));
+  }
+  const page = parseIntegerFlag(flags, 'page', 1, 999) || 1;
+  const size = parseIntegerFlag(flags, 'size', 1, 100) || 10;
+  const session = requireSession();
+  const client = libClientFor(LibrarySeatClient, 'libSeat', session);
+  const data = await client.records({ type: type, page: page, size: size });
+  if (flags.json) return Out.printJson(data);
+
+  Out.printTitle('我的座位预约记录');
+  if (type === 'all' || type === 'current') {
+    printSeatRecordTable('当前预约', data.current ? [data.current] : []);
+    if (data.recent.length) printSeatRecordTable('最近预约', data.recent);
+  }
+  if (data.history) {
+    printSeatRecordTable('历史预约（共 ' + data.history.total + ' 条）', data.history.items);
+  }
+  if (data.breach) {
+    Out.printSection('违约记录（共 ' + data.breach.total + ' 条）');
+    if (!data.breach.items.length) {
+      Out.printStatus('（暂无违约记录）');
+    } else {
+      Out.printTable(
+        ['日期', '时段', '位置', '座位', '原因'],
+        data.breach.items.map(function (item) {
+          return [
+            item.date || '-',
+            item.timeRange || '-',
+            item.location || '-',
+            item.seatLabel || '-',
+            item.reason || '-'
+          ];
+        })
+      );
+    }
+  }
+}
+
+async function handleSeats(positionals, flags) {
+  const action = positionals[2];
+  if (!action || action === 'list') return seatsList(flags);
+  if (action === 'my') return seatsMy(flags);
+  throw new CUCError(CODES.INVALID_PARAM, '未知座位预约命令：' + action + '（支持 list、my）');
+}
+
+async function spacesList(flags) {
+  const session = requireSession();
+  const client = libClientFor(LibrarySpaceClient, 'libSpace', session);
+  const data = await client.spaces({
+    date: flags.date,
+    venue: flags.venue,
+    type: flags.type,
+    room: flags.room,
+    freeOnly: !!flags.free
+  });
+  if (flags.json) return Out.printJson(data);
+
+  Out.printTitle('空间可预约时段 · ' + data.date);
+  Out.printKeyValues([
+    ['场馆范围', data.venue || '图书馆'],
+    ['可预约 / 总数', data.freeRoomCount + ' / ' + data.total],
+    ['开放日期', data.availableDates.join('、') || '-']
+  ]);
+  if (!data.items.length) {
+    Out.printStatus('（没有符合条件的空间）');
+    return;
+  }
+  Out.printTable(
+    ['场馆', '类型', '空间', '位置', '容量', '开放时间', '可预约时段'],
+    data.items.map(function (item) {
+      const openRange = item.openTime && item.closeTime ? item.openTime + '-' + item.closeTime : '-';
+      return [
+        item.venueName || '-',
+        item.roomTypeName || '-',
+        item.name || '-',
+        item.address || '-',
+        item.capacity === null ? '-' : String(item.capacity) + '人',
+        openRange,
+        slotListText(item.freeSlots)
+      ];
+    }),
+    { aligns: ['left', 'left', 'left', 'left', 'right', 'left', 'left'] }
+  );
+}
+
+async function spacesMy(flags) {
+  const type = flags.type || 'all';
+  if (SPACE_RECORD_TYPES.indexOf(type) === -1) {
+    throw new CUCError(CODES.INVALID_PARAM, '--type 应为 ' + SPACE_RECORD_TYPES.join('、'));
+  }
+  const page = parseIntegerFlag(flags, 'page', 1, 999) || 1;
+  const size = parseIntegerFlag(flags, 'size', 1, 100) || 10;
+  const session = requireSession();
+  const client = libClientFor(LibrarySpaceClient, 'libSpace', session);
+  const data = await client.records({ type: type, page: page, size: size });
+  if (flags.json) return Out.printJson(data);
+
+  Out.printTitle('我的空间预约记录');
+  if (data.reservations) {
+    Out.printSection('预约记录（共 ' + data.reservations.total + ' 条）');
+    if (!data.reservations.items.length) {
+      Out.printStatus('（暂无预约记录）');
+    } else {
+      Out.printTable(
+        ['日期', '时段', '空间', '状态', '签到', '同伴'],
+        data.reservations.items.map(function (item) {
+          const range = item.startTime && item.endTime ? item.startTime + '-' + item.endTime : '-';
+          const people = item.participants.map(function (p) {
+            return (p.name || p.studentId || '-') + (p.isMaster ? '(主)' : '');
+          }).join('、') || '-';
+          return [
+            item.date || '-',
+            range,
+            item.roomName || '-',
+            item.statusLabel || '-',
+            item.signStatus || '-',
+            people
+          ];
+        })
+      );
+    }
+  }
+  if (data.breach) {
+    Out.printSection('违约记录（共 ' + data.breach.total + ' 条）');
+    if (!data.breach.items.length) {
+      Out.printStatus('（暂无违约记录）');
+    } else {
+      Out.printTable(
+        ['日期', '时段', '空间', '原因'],
+        data.breach.items.map(function (item) {
+          const range = item.startTime && item.endTime ? item.startTime + '-' + item.endTime : '-';
+          return [item.date || '-', range, item.roomName || '-', item.reason || '-'];
+        })
+      );
+    }
+  }
+  if (data.black) {
+    Out.printSection('黑名单记录（共 ' + data.black.total + ' 条）');
+    if (!data.black.items.length) {
+      Out.printStatus('（暂无黑名单记录）');
+    } else {
+      Out.printTable(
+        ['生效时间', '解除日期', '原因'],
+        data.black.items.map(function (item) {
+          return [item.createdAt || '-', item.endDate || '-', item.reason || '-'];
+        })
+      );
+    }
+  }
+}
+
+async function handleSpaces(positionals, flags) {
+  const action = positionals[2];
+  if (!action || action === 'list') return spacesList(flags);
+  if (action === 'my') return spacesMy(flags);
+  throw new CUCError(CODES.INVALID_PARAM, '未知空间预约命令：' + action + '（支持 list、my）');
+}
+
 async function handleLibrary(positionals, flags) {
   const sub = positionals[1];
   if (!sub) {
     process.stdout.write(libraryHelpText());
     return;
   }
+  if (sub === 'seats' || sub === 'seat') return handleSeats(positionals, flags);
+  if (sub === 'spaces' || sub === 'space') return handleSpaces(positionals, flags);
+
   const client = new LibraryClient();
 
   if (sub === 'status') return status(client, flags);

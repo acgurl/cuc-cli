@@ -197,11 +197,15 @@ cuc lms public --search 竞赛
 
 ### 图书馆
 
-对接 `ilib.cuc.edu.cn`（超星智慧图书馆门户），只读查询实时馆情、数据库导航与新闻资讯。这些接口都是公开只读接口，不需要登录。
+对接 `ilib.cuc.edu.cn`（超星智慧图书馆门户）、`lib.cuc.edu.cn`（汇文 OPAC）、`wxlib.cuc.edu.cn`（座位预约）与 `rc.cuc.edu.cn`（空间预约），提供只读查询。其中实时馆情、数据库导航与新闻资讯为公开接口；座位预约与空间预约复用统一认证会话（需先 `cuc login`）。
 
 | 命令 | 说明 |
 | --- | --- |
 | `cuc lib status` | 实时在馆状态、座位预约、馆内温度、未读消息 |
+| `cuc lib seats [--date YYYY-MM-DD] [--floor FLOOR]` | 各楼层/区域实时空座、电源/靠窗数 |
+| `cuc lib seats my [--type all\|current\|history\|breach] [--page N] [--size N]` | 本人座位预约与违约记录 |
+| `cuc lib spaces [--date YYYY-MM-DD] [--venue NAME\|all] [--type TEXT] [--room TEXT] [--free]` | 研讨间/视听间/静音舱可预约时段（`--free` 仅看有空余时段） |
+| `cuc lib spaces my [--type all\|reservations\|breach\|black] [--page N] [--size N]` | 本人空间预约、违约与黑名单记录 |
 | `cuc lib db [--type all\|chinese\|foreign\|trial] [--search TEXT] [--page N] [--size N]` | 数据库导航，默认每页 20 个 |
 | `cuc lib db show ID` | 数据库详情、简介与访问入口 |
 | `cuc lib news [--page N] [--size N]` | 图书馆新闻资讯，默认每页 10 条 |
@@ -211,6 +215,10 @@ cuc lms public --search 竞赛
 
 ```bash
 cuc lib status
+cuc lib seats --floor 5
+cuc lib seats my
+cuc lib spaces --type 研讨间 --free
+cuc lib spaces my
 cuc lib db --search 知网
 cuc lib db show 6
 cuc lib news --size 5 --page 2
@@ -478,6 +486,10 @@ curl -H "Authorization: Bearer <KEY>" "http://127.0.0.1:8787/card/tx?from=2026-1
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lms/todo"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lms/courses?term=2026-1"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/status"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/seats?floor=5"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/seats/my"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/spaces?type=研讨间&free=1"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/spaces/my"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/db?type=trial&size=5"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/db/show/6"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/news?size=5"
@@ -520,7 +532,7 @@ WantedBy=multi-user.target
 
 ### MCP 客户端
 
-`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 13 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
+`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 15 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
 
 默认使用 stdio，由客户端拉起：
 

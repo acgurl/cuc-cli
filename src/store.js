@@ -86,6 +86,13 @@ function sanitizeTokens(tokens) {
     copy.activity = Object.assign({}, copy.activity);
     delete copy.activity.username;
   }
+  ['libSeat', 'libSpace'].forEach(function (key) {
+    if (copy[key] && typeof copy[key] === 'object') {
+      copy[key] = Object.assign({}, copy[key]);
+      delete copy[key].username;
+      delete copy[key].studentId;
+    }
+  });
   return copy;
 }
 

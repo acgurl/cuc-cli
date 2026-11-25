@@ -44,6 +44,22 @@ test('buildArgv 把路径映射为命令、把查询参数映射为选项', func
     ['lib', 'status', '--json']
   );
   assert.deepStrictEqual(
+    buildArgv(url('/lib/seats?date=2026-11-26&floor=5')),
+    ['lib', 'seats', '--date', '2026-11-26', '--floor', '5', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/lib/seats/my?type=history&page=2&size=5')),
+    ['lib', 'seats', 'my', '--type', 'history', '--page', '2', '--size', '5', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/lib/spaces?type=研讨间&free=1')),
+    ['lib', 'spaces', '--type', '研讨间', '--free', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/lib/spaces/my?type=reservations')),
+    ['lib', 'spaces', 'my', '--type', 'reservations', '--json']
+  );
+  assert.deepStrictEqual(
     buildArgv(url('/lib/db?type=chinese&search=知网&size=10')),
     ['lib', 'db', '--type', 'chinese', '--search', '知网', '--size', '10', '--json']
   );

@@ -1,7 +1,8 @@
 'use strict';
 
 const { htmlToText } = require('../util');
-const { numberOrNull, stringOrNull } = require('./common');
+const privacy = require('../privacy');
+const { numberOrNull, stringOrNull, textOrNull } = require('./common');
 
 const LIBRARY_ORIGIN = 'https://ilib.cuc.edu.cn';
 const OPAC_ORIGIN = 'https://lib.cuc.edu.cn';
@@ -274,8 +275,337 @@ function normalizeOpacDetail(raw, options) {
   };
 }
 
+const SEAT_STATUS_LABELS = {
+  CHECK_IN: '履约中',
+  LEAVE_EARLY: '早退',
+  AWAY: '暂离',
+  RESERVE: '预约',
+  STOP: '已结束',
+  MISS: '失约',
+  CANCEL: '已取消',
+  NO_STOP: '未签退'
+};
+
+const SPACE_STATUS_LABELS = {
+  '-4': '失约不计违约',
+  '-3': '失约',
+  '-2': '审核未通过',
+  '-1': '取消',
+  '0': '预约成功',
+  '1': '待审核',
+  '2': '已结束',
+  '3': '已完成',
+  '4': '使用中',
+  '5': '暂离'
+};
+
+/**
+ * 将距离当天 00:00 的分钟数格式化为 HH:MM，支持 1440 表示 24:00。
+ */
+function minutesToHHMM(minutes) {
+  const value = numberOrNull(minutes);
+  if (value === null || value < 0 || value > 2880) return null;
+  const mins = Math.round(value);
+  const hh = Math.floor(mins / 60);
+  const mm = mins % 60;
+  return (hh < 10 ? '0' + hh : String(hh)) + ':' + (mm < 10 ? '0' + mm : String(mm));
+}
+
+function normalizeIntervals(openTime, closeTime, disableTime) {
+  if (!Array.isArray(disableTime)) return [];
+  const intervals = [];
+  for (let i = 0; i < disableTime.length; i++) {
+    const pair = disableTime[i];
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    const rawStart = numberOrNull(pair[0]);
+    const rawEnd = numberOrNull(pair[1]);
+    if (rawStart === null || rawEnd === null) continue;
+    const start = Math.max(openTime, rawStart);
+    const end = Math.min(closeTime, rawEnd);
+    if (end > start) intervals.push([start, end]);
+  }
+  intervals.sort(function (a, b) {
+    return a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1];
+  });
+  const merged = [];
+  for (let i = 0; i < intervals.length; i++) {
+    const cur = intervals[i];
+    const last = merged[merged.length - 1];
+    if (last && cur[0] <= last[1]) {
+      if (cur[1] > last[1]) last[1] = cur[1];
+    } else {
+      merged.push([cur[0], cur[1]]);
+    }
+  }
+  return merged;
+}
+
+function makeSlot(startMinute, endMinute) {
+  return {
+    start: minutesToHHMM(startMinute),
+    end: minutesToHHMM(endMinute),
+    startMinute: startMinute,
+    endMinute: endMinute,
+    durationMinutes: endMinute - startMinute
+  };
+}
+
+/**
+ * 根据开放区间与禁用/已约区间计算可预约时段列表。
+ */
+function computeFreeSlots(openTime, closeTime, disableTime, minMinutes) {
+  const open = numberOrNull(openTime);
+  const close = numberOrNull(closeTime);
+  if (open === null || close === null || close <= open) return [];
+  const minLen = Math.max(1, numberOrNull(minMinutes) || 1);
+  const merged = normalizeIntervals(open, close, disableTime);
+  const free = [];
+  let cursor = open;
+  for (let i = 0; i < merged.length; i++) {
+    const start = merged[i][0];
+    const end = merged[i][1];
+    if (start - cursor >= minLen) free.push(makeSlot(cursor, start));
+    if (end > cursor) cursor = end;
+  }
+  if (close - cursor >= minLen) free.push(makeSlot(cursor, close));
+  return free;
+}
+
+function normalizeBookedSlots(openTime, closeTime, disableTime) {
+  const open = numberOrNull(openTime);
+  const close = numberOrNull(closeTime);
+  if (open === null || close === null || close <= open) return [];
+  return normalizeIntervals(open, close, disableTime).map(function (pair) {
+    return makeSlot(pair[0], pair[1]);
+  });
+}
+
+/**
+ * 归一化图书馆座位区域与实时空座统计。
+ */
+function normalizeSeatArea(raw) {
+  const row = raw || {};
+  const totalSeats = numberOrNull(row.seatTotal);
+  const freeSeats = numberOrNull(row.seatFree);
+  const lockedSeats = numberOrNull(row.seatLock);
+  let usedSeats = null;
+  if (totalSeats !== null && freeSeats !== null) {
+    usedSeats = Math.max(0, totalSeats - freeSeats - (lockedSeats || 0));
+  }
+  return {
+    id: stringOrNull(row.id),
+    buildingId: stringOrNull(row.buildingId),
+    buildingName: textOrNull(row.buildingName),
+    floorId: stringOrNull(row.floorId),
+    floorName: textOrNull(row.floorName),
+    floorCode: textOrNull(row.floorNameE),
+    name: textOrNull(row.name) || '',
+    type: textOrNull(row.type),
+    totalSeats: totalSeats,
+    freeSeats: freeSeats,
+    lockedSeats: lockedSeats,
+    usedSeats: usedSeats,
+    powerSeats: numberOrNull(row.seatPower),
+    windowSeats: numberOrNull(row.seatWindows),
+    computerSeats: numberOrNull(row.seatComputer),
+    enabled: row.enabled === undefined ? true : Number(row.enabled) === 1
+  };
+}
+
+function formatSeatTimeRange(raw) {
+  const actual = textOrNull(raw.actualStr);
+  if (actual) return actual.replace(/_/g, '~');
+  const begin = textOrNull(raw.makeBeginStr);
+  const end = textOrNull(raw.makeEndStr);
+  if (begin && end) return begin + '~' + end;
+  return begin || end || null;
+}
+
+/**
+ * 归一化本人座位预约记录（当前生效、最近预约、历史预约）。
+ */
+function normalizeSeatRecord(raw) {
+  const row = raw || {};
+  const status = textOrNull(row.status);
+  return {
+    id: stringOrNull(row.id),
+    receipt: textOrNull(row.receipt),
+    location: textOrNull(row.location),
+    seatLabel: textOrNull(row.seatLabel),
+    date: textOrNull(row.makeDateStr),
+    timeRange: formatSeatTimeRange(row),
+    actualRange: textOrNull(row.actualStr) ? String(row.actualStr).replace(/_/g, '~') : null,
+    awayRange: textOrNull(row.awayRange),
+    status: status,
+    statusLabel: (status && SEAT_STATUS_LABELS[status]) || status || null
+  };
+}
+
+/**
+ * 归一化座位违约记录。
+ */
+function normalizeSeatBreach(raw) {
+  const row = raw || {};
+  const status = textOrNull(row.status);
+  const reason = textOrNull(row.breachReason) || textOrNull(row.reason) ||
+    (status && SEAT_STATUS_LABELS[status]) || status || null;
+  return {
+    id: stringOrNull(row.id),
+    location: textOrNull(row.location),
+    seatLabel: textOrNull(row.seatLabel),
+    date: textOrNull(row.makeDateStr),
+    timeRange: formatSeatTimeRange(row),
+    reason: reason,
+    expired: row.isExpire === undefined ? null : !!row.isExpire
+  };
+}
+
+function pickSliceForDate(slices, date) {
+  if (!Array.isArray(slices) || !slices.length) return null;
+  if (date) {
+    const exact = slices.find(function (item) { return item && item.date === date; });
+    if (exact) return exact;
+  }
+  return slices[0];
+}
+
+/**
+ * 归一化空间预约房间信息与可预约时段。
+ */
+function normalizeSpaceRoom(raw, context) {
+  const row = raw || {};
+  const ctx = context || {};
+  const policy = row.bookPolicy || {};
+  const timeType = textOrNull(row.timeType) || 'SLICE';
+  const minDuration = numberOrNull(policy.minTime);
+  const slice = pickSliceForDate(row.roomTimeSliceDtoList, ctx.date);
+  const fixedList = Array.isArray(row.roomTimeFixedDtoList) ? row.roomTimeFixedDtoList : [];
+
+  let openTime = slice ? minutesToHHMM(slice.openTime) : null;
+  let closeTime = slice ? minutesToHHMM(slice.closeTime) : null;
+  let freeSlots = [];
+  let bookedSlots = [];
+
+  if (timeType === 'FIXED' && fixedList.length) {
+    freeSlots = fixedList
+      .filter(function (item) { return item && item.status; })
+      .map(function (item) {
+        return makeSlot(numberOrNull(item.startMinute) || 0, numberOrNull(item.endMinute) || 0);
+      });
+    bookedSlots = fixedList
+      .filter(function (item) { return item && !item.status; })
+      .map(function (item) {
+        return makeSlot(numberOrNull(item.startMinute) || 0, numberOrNull(item.endMinute) || 0);
+      });
+    const firstStart = numberOrNull(fixedList[0].startMinute);
+    const lastEnd = numberOrNull(fixedList[fixedList.length - 1].endMinute);
+    if (!openTime && firstStart !== null) openTime = minutesToHHMM(firstStart);
+    if (!closeTime && lastEnd !== null) closeTime = minutesToHHMM(lastEnd);
+  } else if (slice) {
+    freeSlots = computeFreeSlots(slice.openTime, slice.closeTime, slice.disableTime, minDuration);
+    bookedSlots = normalizeBookedSlots(slice.openTime, slice.closeTime, slice.disableTime);
+  }
+
+  const availableMinutes = freeSlots.reduce(function (sum, slot) {
+    return sum + (slot.durationMinutes || 0);
+  }, 0);
+
+  return {
+    id: stringOrNull(row.id),
+    name: textOrNull(row.name) || '',
+    venueId: stringOrNull(row.venue) || stringOrNull(ctx.venueId),
+    venueName: textOrNull(ctx.venueName),
+    roomTypeId: stringOrNull(row.roomType) || stringOrNull(ctx.roomTypeId),
+    roomTypeName: textOrNull(ctx.roomTypeName),
+    floor: textOrNull(row.floor),
+    address: textOrNull(row.address),
+    capacity: numberOrNull(row.galleryful),
+    area: numberOrNull(row.area),
+    timeType: timeType,
+    openTime: openTime,
+    closeTime: closeTime,
+    timeSlice: slice ? numberOrNull(slice.timeSlice) : null,
+    minDuration: minDuration,
+    maxDuration: numberOrNull(policy.maxTime),
+    minUsers: numberOrNull(policy.minUser),
+    maxUsers: numberOrNull(policy.maxUser),
+    needApproval: policy.isCheck === undefined ? null : Number(policy.isCheck) === 1,
+    freeSlots: freeSlots,
+    bookedSlots: bookedSlots,
+    availableMinutes: availableMinutes
+  };
+}
+
+function maskSpaceParticipant(item) {
+  if (!item || typeof item !== 'object') return null;
+  const name = privacy.displayName(item.fullName || item.name || item.userName);
+  const studentId = privacy.displayStudentId(item.username || item.userId || item.studentId);
+  if (!name && !studentId) return null;
+  return {
+    name: name,
+    studentId: studentId,
+    isMaster: item.master === undefined ? null : Number(item.master) === 1
+  };
+}
+
+/**
+ * 归一化空间预约记录；同伴与申请人字段默认脱敏。
+ */
+function normalizeSpaceReservation(raw) {
+  const row = raw || {};
+  const status = numberOrNull(row.status);
+  const statusKey = status === null ? null : String(status);
+  const rawParticipants = Array.isArray(row.otherReservationList) ? row.otherReservationList : [];
+  return {
+    id: stringOrNull(row.id),
+    roomId: stringOrNull(row.room),
+    roomName: textOrNull(row.roomName),
+    seatNo: textOrNull(row.seatNo),
+    date: textOrNull(row.onDate) ? String(row.onDate).slice(0, 10) : null,
+    startTime: minutesToHHMM(row.begin),
+    endTime: minutesToHHMM(row.end),
+    status: status,
+    statusLabel: (statusKey && SPACE_STATUS_LABELS[statusKey]) || textOrNull(row.statusDes) || null,
+    signStatus: textOrNull(row.signDesc),
+    participants: rawParticipants.map(maskSpaceParticipant).filter(Boolean)
+  };
+}
+
+/**
+ * 归一化空间预约违约记录。
+ */
+function normalizeSpaceBreach(raw) {
+  const row = raw || {};
+  const breachType = numberOrNull(row.breachType);
+  return {
+    id: stringOrNull(row.id),
+    reservationId: stringOrNull(row.reservation),
+    roomName: textOrNull(row.roomName),
+    date: textOrNull(row.onDate) ? String(row.onDate).slice(0, 10) : null,
+    startTime: minutesToHHMM(row.begin),
+    endTime: minutesToHHMM(row.end),
+    createdAt: textOrNull(row.createdDate),
+    reason: breachType === 0 ? '失约' : breachType === 1 ? '签到人数不足' : textOrNull(row.reason)
+  };
+}
+
+/**
+ * 归一化空间预约黑名单记录。
+ */
+function normalizeSpaceBlacklist(raw) {
+  const row = raw || {};
+  return {
+    id: stringOrNull(row.id),
+    createdAt: textOrNull(row.createdDate),
+    endDate: textOrNull(row.endDate),
+    reason: textOrNull(row.reason)
+  };
+}
+
 module.exports = {
   OPAC_ORIGIN,
+  SEAT_STATUS_LABELS,
+  SPACE_STATUS_LABELS,
   normalizeRatio,
   normalizeDatabase,
   normalizeDatabaseDetail,
@@ -283,5 +613,14 @@ module.exports = {
   normalizeLibraryStatus,
   normalizeOpacBook,
   parseOpacDetailHtml,
-  normalizeOpacDetail
+  normalizeOpacDetail,
+  minutesToHHMM,
+  computeFreeSlots,
+  normalizeSeatArea,
+  normalizeSeatRecord,
+  normalizeSeatBreach,
+  normalizeSpaceRoom,
+  normalizeSpaceReservation,
+  normalizeSpaceBreach,
+  normalizeSpaceBlacklist
 };
