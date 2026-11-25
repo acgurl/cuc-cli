@@ -466,10 +466,16 @@ test('密码登录流程：RSA 加密、验证码、短信二次验证与错误�
       if (req.method === 'POST' && req.url === '/site/validate-user') {
         const params = await readBody(req);
         assert.equal(params.get('LoginForm[verifyCode]'), 'ab12');
-        const decrypted = crypto.privateDecrypt(
-          { key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
+        // 部分 Node 版本（如 22.4.0）禁止 PKCS#1 v1.5 私钥解密，无填充解密后手动剥离 00 02 … 00 填充。
+        const block = crypto.privateDecrypt(
+          { key: privateKey, padding: crypto.constants.RSA_NO_PADDING },
           Buffer.from(params.get('LoginForm[password]'), 'base64')
-        ).toString('utf8');
+        );
+        assert.equal(block[0], 0x00);
+        assert.equal(block[1], 0x02);
+        const sep = block.indexOf(0x00, 2);
+        assert.ok(sep > 2);
+        const decrypted = block.subarray(sep + 1).toString('utf8');
         if (decrypted !== 'secret-pass') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ success: false, message: '密码错误' }));
