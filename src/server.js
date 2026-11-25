@@ -15,13 +15,20 @@ const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 const ALLOWED_ROOTS = new Set([
   'status', 'tt', 'timetable', 'jw', 'card', 'activity', 'act',
   'msg', 'message', 'inbox', 'visitor', 'visit', 'lms', 'lib', 'library',
-  'room', 'classroom'
+  'room', 'classroom', 'net', 'inet', 'network', 'mail', 'email'
 ]);
 
 // 交互式或改变身份的参数不允许从网络传入。
 const SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
 const FLAG_PATTERN = /^[a-z][a-z0-9-]*$/;
-const BLOCKED_PATHS = new Set(['/lib/book/auth', '/library/book/auth']);
+const BLOCKED_PATHS = new Set([
+  '/lib/book/auth', '/library/book/auth',
+  '/net/login', '/net/logout',
+  '/inet/login', '/inet/logout',
+  '/network/login', '/network/logout',
+  '/mail/auth', '/mail/login', '/mail/logout',
+  '/email/auth', '/email/login', '/email/logout'
+]);
 
 const INDEX = {
   name: 'cuc-cli server',
@@ -49,7 +56,13 @@ const INDEX = {
     'GET /lib/book/search?keyword=传播学&size=10',
     'GET /lib/book/show/01h0445426',
     'GET /room/free?date=2026-11-04&period=5-8',
-    'GET /room/show?room=一教104&date=2026-11-04'
+    'GET /room/show?room=一教104&date=2026-11-04',
+    'GET /net/status',
+    'GET /net/devices',
+    'GET /net/detail-log?size=10',
+    'GET /mail/unread',
+    'GET /mail/list?size=10',
+    'GET /mail/show/<id>'
   ],
   note: '只读；login/logout 与 --show-pii 不暴露；个人身份字段默认脱敏；响应为 CLI --json 的输出'
 };

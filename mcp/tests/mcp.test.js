@@ -11,7 +11,7 @@ test('工具列表覆盖全部只读命令', function () {
   const tools = listTools();
   assert.deepStrictEqual(
     tools.map(function (tool) { return tool.name; }),
-    ['cuc_status', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_room', 'cuc_request']
+    ['cuc_status', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_room', 'cuc_net', 'cuc_mail', 'cuc_request']
   );
 
   const expected = {
@@ -24,7 +24,9 @@ test('工具列表覆盖全部只读命令', function () {
     cuc_lms: ['courses', 'todo', 'notices', 'notice', 'scores', 'exams', 'course', 'public'],
     cuc_library: ['status', 'db', 'news'],
     cuc_library_book: ['search', 'show'],
-    cuc_room: ['free', 'show']
+    cuc_room: ['free', 'show'],
+    cuc_net: ['status', 'devices', 'profile', 'mac', 'packages', 'suspension', 'auth-log', 'detail-log', 'pay-log'],
+    cuc_mail: ['status', 'unread', 'folders', 'list', 'show']
   };
 
   Object.keys(expected).forEach(function (name) {
@@ -172,6 +174,38 @@ test('buildRequest 映射空闲教室参数', function () {
   assert.throws(function () { buildRequest('cuc_room', { action: 'show' }); }, /需要参数 room/);
 });
 
+test('buildRequest 映射校园网参数', function () {
+  assert.deepStrictEqual(
+    buildRequest('cuc_net', { action: 'status' }),
+    { path: '/net/status', query: {} }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_net', { action: 'detail-log', from: '2026-10-01', to: '2026-10-24', page: 2, size: 20, all: true }),
+    { path: '/net/detail-log', query: { from: '2026-10-01', to: '2026-10-24', page: 2, size: 20, all: true } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_net', { action: 'pay-log', type: 'package' }),
+    { path: '/net/pay-log', query: { type: 'package' } }
+  );
+  assert.throws(function () { buildRequest('cuc_net', { action: 'pay-log', type: 'bad' }); }, /type 应为/);
+});
+
+test('buildRequest 映射校内邮箱参数', function () {
+  assert.deepStrictEqual(
+    buildRequest('cuc_mail', { action: 'unread' }),
+    { path: '/mail/unread', query: {} }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_mail', { action: 'list', folder: 'inbox', unread: true, search: '通知', page: 2, size: 10 }),
+    { path: '/mail/list', query: { folder: 'inbox', unread: true, search: '通知', page: 2, size: 10 } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_mail', { action: 'show', id: 'AL6AQgAdKoTxe8hghmp-I4qp' }),
+    { path: '/mail/show', query: { id: 'AL6AQgAdKoTxe8hghmp-I4qp' } }
+  );
+  assert.throws(function () { buildRequest('cuc_mail', { action: 'show' }); }, /需要参数 id/);
+});
+
 test('buildRequest 拒绝非法工具、参数与取值', function () {
   assert.throws(function () { buildRequest('cuc_unknown', {}); }, /未知工具/);
   assert.throws(function () { buildRequest('cuc_timetable', {}); }, /action 应为/);
@@ -212,7 +246,7 @@ test('initialize 回显协议版本并声明工具能力', async function () {
 test('tools/list 返回全部工具，ping 返回空结果', async function () {
   const handle = createMcp({ request: async function () { return {}; } });
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 12);
+  assert.strictEqual(list.result.tools.length, 14);
   const ping = await handle({ jsonrpc: '2.0', id: 3, method: 'ping' });
   assert.deepStrictEqual(ping.result, {});
 });

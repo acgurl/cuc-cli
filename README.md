@@ -71,6 +71,12 @@ cuc msg show 1280635492644012
 cuc visitor my --size 10
 cuc visitor pending
 cuc visitor info
+cuc net login
+cuc net status
+cuc net detail-log --size 10
+cuc mail auth
+cuc mail unread
+cuc mail list --size 10
 ```
 
 ## 命令
@@ -232,6 +238,75 @@ cuc room free --date 2026-11-04 --building 48教 --period 5
 ```
 
 状态含义与网页一致：`可预约`、`未开放`、`已过期`、`约满`、`已禁用`。`--period` 支持 `5`、`5-8`、`5,6,7`；`--building` 按楼栋或分组匹配。该接口只提供借用占用状态，不包含具体课程名称；今天已过去的节次会显示为已过期，当天通常无法再预约。
+
+### 校园网
+
+对接 `inet.cuc.edu.cn`（深澜 Srun 校园网自助平台），只读查询账户流量、在线设备、产品套餐、无感知认证设备、账号报停状态及认证/上网/缴费日志。该平台使用独立登录（含图形验证码），与统一认证 `sso.cuc.edu.cn` 分离，独立会话保存在 `~/.cuc-cli/inet.json`。
+
+| 命令 | 说明 |
+| --- | --- |
+| `cuc net login [--web\|--password]` | 登录校园网自助平台；默认网页登录，也可 `--password` 终端输入并手动输入验证码（加 `--open` 自动打开验证码图） |
+| `cuc net logout` | 清除校园网本地会话（不影响统一认证主会话） |
+| `cuc net status` | 账户概览、总可用流量、在线设备与产品套餐包 |
+| `cuc net devices` | 在线设备列表 |
+| `cuc net profile` | 个人资料（学工号、姓名、邮箱、手机号默认脱敏）、账户状态与有效流量包 |
+| `cuc net mac` | 无感知认证开关状态与已授权设备 |
+| `cuc net packages` | 当前剩余流量、在线终端上限与可订购套餐列表 |
+| `cuc net suspension` | 账号报停状态与报停历史 |
+| `cuc net auth-log [选项]` | 认证日志 |
+| `cuc net detail-log [选项]` | 上网明细 |
+| `cuc net pay-log [选项]` | 缴费清单 |
+
+日志命令通用选项：
+
+| 选项 | 说明 |
+| --- | --- |
+| `--from YYYY-MM-DD` / `--to YYYY-MM-DD` | 日期范围筛选 |
+| `--type all\|account\|product\|package` | 仅 `pay-log` 可用：全部 / 账户充值 / 产品充值 / 套餐购买 |
+| `--page N` / `--size N` | 页码与每页条数，默认 1 / 10 |
+| `--all` | 自动翻页获取全部 |
+
+```bash
+cuc net login
+cuc net status
+cuc net detail-log --from 2026-11-01 --to 2026-11-25 --size 10
+cuc net pay-log --type package
+```
+
+强制下线、开关/增删无感知设备、购买套餐、账号报停复通与准入代理认证等写操作均未接入，如需操作请使用网页。
+
+### 校内邮箱
+
+对接 `mail.cuc.edu.cn`（网易企业邮 `qiye.163.com`，经 `apps.cuc.edu.cn/api/sso/go/mail/` 单点跳转），只读查询未读邮件数、文件夹、收件箱列表与邮件正文/附件清单。开启短信二次验证的账号需先在本机运行 `cuc mail auth` 完成一次验证并保存信任设备会话（保存在 `~/.cuc-cli/mail.json`），后续 `sid` 过期可自动通过统一认证静默续期。
+
+| 命令 | 说明 |
+| --- | --- |
+| `cuc mail auth [--web]` | 校内邮箱认证（复用统一认证；开启短信验证时默认终端验证，加 `--web` 用浏览器） |
+| `cuc mail logout` | 清除校内邮箱本地会话（不影响统一认证主会话） |
+| `cuc mail status` | 查看校内邮箱认证状态 |
+| `cuc mail unread` | 未读邮件数与各文件夹未读统计 |
+| `cuc mail folders` | 邮箱文件夹列表 |
+| `cuc mail list [选项]` | 邮件列表（默认收件箱） |
+| `cuc mail show ID` | 只读查看邮件正文与附件清单（不会标记已读） |
+
+列表选项：
+
+| 选项 | 说明 |
+| --- | --- |
+| `--folder NAME\|ID` | 文件夹名称或 ID，默认 `收件箱`（支持 `inbox`、`sent`、`drafts`、`trash`、`spam` 或数字 ID） |
+| `--unread` | 仅看未读邮件 |
+| `--search TEXT` | 按主题、发件人、收件人关键词过滤 |
+| `--page N` / `--size N` | 页码与每页条数，默认 1 / 20 |
+| `--all` | 自动翻页获取全部（最多 1000 封） |
+
+```bash
+cuc mail auth
+cuc mail unread
+cuc mail list --unread --size 10
+cuc mail show AL6AQgAdKoTxe8hghmp-I4qp
+```
+
+所有接口均保持只读（`markRead: false`），不会修改已读状态、发送、删除或移动邮件；学工号邮箱与收件人信息默认脱敏。
 
 ### 校园卡
 
@@ -410,6 +485,10 @@ curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/book/search?keyword=传播
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/lib/book/show/01h0445426"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/room/free?date=2026-11-04&period=5-8"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/room/show?room=一教104&date=2026-11-04"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/net/status"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/net/detail-log?size=10"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/mail/unread"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/mail/list?unread=1&size=10"
 ```
 
 映射规则：
@@ -441,7 +520,7 @@ WantedBy=multi-user.target
 
 ### MCP 客户端
 
-`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 11 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
+`mcp/` 目录提供一个零依赖的 MCP 服务，把上面的 HTTP 接口封装成 13 个查询工具和 1 个原始请求工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
 
 默认使用 stdio，由客户端拉起：
 
@@ -487,6 +566,8 @@ CUC_SERVER_KEY="<与 cuc-server 相同>" CUC_MCP_KEY="<随机字符串>" \
 
 - 所有模块均为只读：活动报名、消息标记已读、访客邀请与审核等写操作都不在 CLI 范围内
 - 会话保存在 `~/.cuc-cli/session.json`，包含 `sso` / `bkjw` / `pcard` / `i.cuc` / `identity.courses` / `courses` 的会话 Cookie 与活动平台 JWT，权限为 `0600`
+- 校园网自助平台会话单独保存在 `~/.cuc-cli/inet.json`，与统一认证会话分离，权限为 `0600`
+- 校内邮箱会话单独保存在 `~/.cuc-cli/mail.json`（含信任设备 Cookie 与 `sid`），与统一认证会话分离，权限为 `0600`
 - 馆藏检索的 WAF Cookie 单独保存在 `~/.cuc-cli/opac.json`，不包含统一认证凭据，权限为 `0600`
 - 密码只在内存中使用，不写入配置或日志；`CUC_PASSWORD` 仅用于非交互场景
 - 姓名、学号、手机号、证件号、车牌、教师姓名等个人身份字段默认脱敏；`--show-pii` / `CUC_SHOW_PII=1` 只在本机终端生效，HTTP 与 MCP 接口会强制脱敏
@@ -619,7 +700,9 @@ src/lms.js              畅课客户端（courses.cuc.edu.cn）
 src/library.js          图书馆客户端（ilib.cuc.edu.cn 公开只读接口）
 src/library-opac.js     馆藏检索客户端（lib.cuc.edu.cn 汇文 OPAC）
 src/opac-auth.js        馆藏检索 WAF Cookie 的无头刷新、验证与并发锁
-src/crypto.js           CAS / 校园卡加密
+src/inet.js             校园网自助平台只读客户端（inet.cuc.edu.cn）
+src/inet-auth.js        校园网自助平台登录（网页登录与密码+图形验证码登录）
+src/crypto.js           CAS / 校园卡 / 校园网加密
 src/normalize/          按域归一化（课表/教务/校园卡/活动/消息/访客/图书馆）
 src/http.js             带 Cookie 的 HTTP 客户端
 src/cookies.js          CookieJar

@@ -5,11 +5,11 @@ const BOOLEAN_FLAGS = new Set([
   'json', 'web', 'qr', 'password', 'open', 'keep', 'no-color', 'help', 'version',
   'password-stdin', 'all', 'show', 'courses', 'show-pii',
   'headless', 'no-open',
-  'background', 'daemon', 'lan'
+  'background', 'daemon', 'lan', 'unread'
 ]);
 
 // HTTP 网关仍需独立白名单：不因为 CLI 新增布尔选项而自动放开网络入口。
-const HTTP_BOOLEAN_FLAGS = new Set(['all', 'courses']);
+const HTTP_BOOLEAN_FLAGS = new Set(['all', 'courses', 'unread']);
 const HTTP_BLOCKED_FLAGS = new Set([
   'web', 'qr', 'password', 'open', 'keep', 'user', 'password-stdin', 'help', 'version',
   'no-color', 'show-pii', 'headless', 'no-open', 'cdp-url',

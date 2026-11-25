@@ -834,8 +834,154 @@ async function loginWithBrowser(options) {
   }
 }
 
+async function loginSiteWithBrowser(options) {
+  const opts = options || {};
+  if (!opts.url) throw new CUCError(CODES.INVALID_PARAM, '缺少要访问的地址');
+  const host = opts.host || new URL(opts.url).hostname;
+  const notify = opts.onStatus || function () {};
+  const mode = decideLoginMode(opts);
+  const headedProfile = browserProfileDir();
+  const headlessProfile = headlessBrowserProfileDir();
+  const primaryProfile = mode.wantsHeadless ? headlessProfile : headedProfile;
+  const profileOrder = mode.wantsHeadless ? [headlessProfile, headedProfile] : [headedProfile, headlessProfile];
+
+  fs.mkdirSync(primaryProfile, { recursive: true, mode: 0o700 });
+
+  let info = await resolveExistingDevtools({
+    cdpUrl: opts.cdpUrl,
+    profiles: profileOrder,
+    preference: mode.preference,
+    headless: mode.wantsHeadless
+  });
+  let launched = false;
+
+  if (!info) {
+    if (mode.wantsHeadless) {
+      notify(mode.graphical ? '正在启动无头浏览器…' : '未检测到桌面图形环境，正在启动无头浏览器…');
+      const started = await launch(primaryProfile, 'about:blank', { headless: true });
+      info = started.info;
+    } else {
+      notify('正在打开独立浏览器窗口…');
+      const started = await launch(primaryProfile, opts.url, { headless: false });
+      info = started.info;
+    }
+    launched = true;
+  } else {
+    notify(reuseNotice(info));
+  }
+
+  const cdp = await CDP.connect(info.wsUrl, 10000);
+  const createdTargets = [];
+  let pageSession = null;
+  let bridge = null;
+  let bridgeFinished = false;
+
+  try {
+    const useBridge = !!info.headless || mode.wantsHeadless || !mode.graphical;
+    const isLoggedIn = typeof opts.isLoggedIn === 'function'
+      ? opts.isLoggedIn
+      : async function (cookies) { return hasSiteCookie(cookies, host); };
+
+    const existing = await getCookies(cdp);
+    let loggedInJar = await isLoggedIn(toHostJar(existing, host), existing);
+
+    if (!loggedInJar) {
+      let loginTargetId = null;
+      if (!launched || info.headless || useBridge) {
+        const target = await cdp.send('Target.createTarget', { url: opts.url });
+        loginTargetId = target && target.targetId ? target.targetId : null;
+        if (loginTargetId) createdTargets.push(loginTargetId);
+      }
+
+      if (useBridge && loginTargetId) {
+        pageSession = await cdp.attach(loginTargetId);
+        const mobileViewport = isTermux(opts.env, opts.platform);
+        bridge = await startLoginBridge({
+          session: pageSession,
+          viewport: mobileViewport
+            ? { width: 412, height: 820, mobile: true }
+            : { width: 1024, height: 760, mobile: false },
+          initialStatus: opts.initialStatus || '请在浏览器中完成登录'
+        });
+
+        notify('本地登录页地址：' + bridge.url);
+        if (opts.noOpen) {
+          notify('已按 --no-open 跳过自动打开浏览器，请手动访问上述地址完成登录…');
+        } else {
+          const opened = await openUrl(bridge.url);
+          if (opened.opened) {
+            notify('已调起默认浏览器（' + opened.command + '），请在打开的页面中完成登录，成功后会自动继续…');
+          } else {
+            notify('未能自动调起默认浏览器，请在手机或电脑浏览器中打开上述地址完成登录（SSH 可先转发端口 ' + bridge.port + '）…');
+          }
+        }
+      } else {
+        notify(opts.windowStatus || '请在浏览器窗口中完成登录，登录成功后会自动继续…');
+      }
+
+      const deadline = Date.now() + (opts.timeoutMs || LOGIN_TIMEOUT_MS);
+      while (Date.now() < deadline) {
+        if (cdp.closed) throw new CUCError(CODES.CANCELLED, '登录窗口已关闭');
+        const current = await getCookies(cdp);
+        const candidateJar = toHostJar(current, host);
+        if (candidateJar.cookies.length) {
+          loggedInJar = await isLoggedIn(candidateJar, current);
+          if (loggedInJar) break;
+        }
+        await sleep(1000);
+      }
+
+      if (!loggedInJar) {
+        throw new CUCError(CODES.TIMEOUT, '等待登录超时。可重新运行命令继续');
+      }
+    } else {
+      notify('检测到已有登录态，正在保存会话…');
+    }
+
+    const cookies = await getCookies(cdp);
+    const jar = loggedInJar instanceof CookieJar ? loggedInJar : toHostJar(cookies, host);
+    if (!jar.cookies.length) {
+      throw new CUCError(CODES.AUTH_FAILED, '登录成功但未获取到站点 Cookie');
+    }
+
+    if (bridge) {
+      bridge.finish(true, '登录成功，会话已保存到本机，可以关闭此页面并回到终端');
+      bridgeFinished = true;
+      await sleep(300);
+    }
+
+    if (!opts.keep) {
+      await closeTargets(cdp, createdTargets);
+      if (!info.external) {
+        try { await cdp.send('Browser.close', {}); } catch (error) { /* 忽略 */ }
+      }
+    }
+    return {
+      jar: jar,
+      kept: !!opts.keep && !info.external,
+      reused: !launched,
+      headless: !!info.headless
+    };
+  } catch (error) {
+    if (bridge && !bridgeFinished) {
+      bridge.finish(false, error && error.message ? error.message : '登录未完成');
+      bridgeFinished = true;
+      await sleep(200);
+    }
+    if (info.external && !opts.keep) {
+      await closeTargets(cdp, createdTargets);
+    }
+    throw error;
+  } finally {
+    if (bridge) await bridge.close();
+    if (pageSession) await pageSession.detach();
+    cdp.close();
+  }
+}
+
 module.exports = {
   loginWithBrowser,
+  loginSiteWithBrowser,
   captureSiteCookies,
   isCampusCookie,
   hasLoginCookie,

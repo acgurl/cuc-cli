@@ -71,9 +71,35 @@ test('buildArgv 把路径映射为命令、把查询参数映射为选项', func
     buildArgv(url('/room/show?room=一教104&date=2026-11-04')),
     ['room', 'show', '--room', '一教104', '--date', '2026-11-04', '--json']
   );
+  assert.deepStrictEqual(
+    buildArgv(url('/net/status')),
+    ['net', 'status', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/net/detail-log?from=2026-10-01&to=2026-10-24&all=1')),
+    ['net', 'detail-log', '--from', '2026-10-01', '--to', '2026-10-24', '--all', '--json']
+  );
   assert.throws(function () { buildArgv(url('/lib/book/auth')); }, /需要在本机交互执行/);
   assert.throws(function () { buildArgv(url('/library/book/auth')); }, /需要在本机交互执行/);
   assert.throws(function () { buildArgv(url('/lib/book/auth/extra')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/net/login')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/net/logout')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/inet/login')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/network/logout')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/mail/auth')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/mail/login')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/mail/logout')); }, /需要在本机交互执行/);
+  assert.throws(function () { buildArgv(url('/email/auth')); }, /需要在本机交互执行/);
+  assert.deepStrictEqual(buildArgv(url('/mail/status')), ['mail', 'status', '--json']);
+  assert.deepStrictEqual(buildArgv(url('/mail/unread')), ['mail', 'unread', '--json']);
+  assert.deepStrictEqual(
+    buildArgv(url('/mail/list?folder=inbox&unread=1&size=10')),
+    ['mail', 'list', '--folder', 'inbox', '--unread', '--size', '10', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/mail/show/AL6AQgAdKoTxe8hghmp-I4qp')),
+    ['mail', 'show', 'AL6AQgAdKoTxe8hghmp-I4qp', '--json']
+  );
 });
 
 test('buildArgv 处理布尔选项并忽略重复项', function () {

@@ -86,6 +86,7 @@ module.exports = {
   encryptCasPassword,
   aesEcbEncryptBase64,
   aesEcbDecryptBase64,
+  rsaPkcs1EncryptBase64,
   sealIdserial,
   unwrapCardEnvelope
 };

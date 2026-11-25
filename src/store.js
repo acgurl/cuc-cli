@@ -155,6 +155,102 @@ function clearOpacCookies() {
   }
 }
 
+function inetPath() {
+  return path.join(homeDir(), 'inet.json');
+}
+
+function mailPath() {
+  return path.join(homeDir(), 'mail.json');
+}
+
+function loadMailSession() {
+  let data;
+  try {
+    data = readJson(mailPath(), null);
+  } catch (error) {
+    throw new CUCError(CODES.INTERNAL, '校内邮箱会话文件损坏，请运行 cuc mail auth 重新认证');
+  }
+  if (!data || !Array.isArray(data.cookies) || !data.cookies.length) return null;
+  const jar = CookieJar.fromJSON(data.cookies);
+  if (!jar.cookies.length) return null;
+  return {
+    version: data.version || 1,
+    source: data.source || 'unknown',
+    email: privacy.maskEmail(data.email),
+    origin: data.origin || null,
+    sid: data.sid || null,
+    updatedAt: data.updatedAt || null,
+    jar: jar
+  };
+}
+
+function saveMailSession(jar, options) {
+  const opts = options || {};
+  const data = {
+    version: 1,
+    source: opts.source || 'sso',
+    email: privacy.maskEmail(opts.email),
+    origin: opts.origin || null,
+    sid: opts.sid || null,
+    updatedAt: new Date().toISOString(),
+    cookies: jar.toJSON()
+  };
+  writeJson(mailPath(), data);
+  return data;
+}
+
+function clearMailSession() {
+  try {
+    fs.unlinkSync(mailPath());
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function loadInetSession() {
+  let data;
+  try {
+    data = readJson(inetPath(), null);
+  } catch (error) {
+    throw new CUCError(CODES.INTERNAL, '校园网会话文件损坏，请运行 cuc net login 重新登录');
+  }
+  if (!data || !Array.isArray(data.cookies) || !data.cookies.length) return null;
+  const jar = CookieJar.fromJSON(data.cookies);
+  if (!jar.cookies.length) return null;
+  return {
+    version: data.version || 1,
+    source: data.source || 'unknown',
+    username: privacy.maskAccount(data.username),
+    updatedAt: data.updatedAt || null,
+    jar: jar
+  };
+}
+
+function saveInetSession(jar, options) {
+  const opts = options || {};
+  const data = {
+    version: 1,
+    source: opts.source || 'web',
+    username: privacy.maskAccount(opts.username),
+    updatedAt: new Date().toISOString(),
+    cookies: jar.toJSON()
+  };
+  writeJson(inetPath(), data);
+  return data;
+}
+
+function clearInetSession() {
+  try {
+    fs.unlinkSync(inetPath());
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 function loadConfig() {
   return readJson(configPath(), {}) || {};
 }
@@ -187,6 +283,14 @@ module.exports = {
   loadOpacCookies,
   saveOpacCookies,
   clearOpacCookies,
+  inetPath,
+  loadInetSession,
+  saveInetSession,
+  clearInetSession,
+  mailPath,
+  loadMailSession,
+  saveMailSession,
+  clearMailSession,
   loadConfig,
   saveConfig,
   captchaPath,

@@ -67,6 +67,31 @@ function maskPlate(value) {
   return maskMiddle(value, 2, 1);
 }
 
+function maskEmail(value) {
+  const text = textOrNull(value);
+  if (!text) return null;
+  if (text.indexOf('*') !== -1) return text;
+  const at = text.indexOf('@');
+  if (at <= 0) return maskMiddle(text, 1, 1);
+  const local = text.slice(0, at);
+  const domain = text.slice(at);
+  const chars = Array.from(local);
+  const head = chars.length > 2 ? 2 : 1;
+  return chars.slice(0, head).join('') + '***' + domain;
+}
+
+function maskMac(value) {
+  const text = textOrNull(value);
+  if (!text) return null;
+  if (text.indexOf('*') !== -1) return text;
+  const sep = text.indexOf(':') !== -1 ? ':' : (text.indexOf('-') !== -1 ? '-' : '');
+  const parts = sep ? text.split(sep) : null;
+  if (parts && parts.length === 6) {
+    return [parts[0], parts[1], '**', '**', '**', parts[5]].join(sep);
+  }
+  return maskMiddle(text, 4, 2);
+}
+
 function maskAccount(value) {
   const text = textOrNull(value);
   if (!text) return null;
@@ -104,6 +129,14 @@ function displayPlate(value) {
   return display(value, maskPlate);
 }
 
+function displayEmail(value) {
+  return display(value, maskEmail);
+}
+
+function displayMac(value) {
+  return display(value, maskMac);
+}
+
 function displayAccount(value) {
   return display(value, maskAccount);
 }
@@ -116,6 +149,8 @@ module.exports = {
   maskPhone,
   maskIdNumber,
   maskPlate,
+  maskEmail,
+  maskMac,
   maskAccount,
   displayName,
   displayNames,
@@ -123,5 +158,7 @@ module.exports = {
   displayPhone,
   displayIdNumber,
   displayPlate,
+  displayEmail,
+  displayMac,
   displayAccount
 };

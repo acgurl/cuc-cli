@@ -66,10 +66,18 @@ const PARAMS = {
   msgId: { type: 'string', flag: 'msg-id', description: '消息 ID（与收件箱 ID 不同时使用）' },
   app: { type: 'string', description: '应用名称或 ID' },
   filter: { type: 'string', enum: ['all', 'unread', 'collected'], description: '全部 / 未读 / 收藏' },
+  folder: { type: 'string', description: '邮箱文件夹名称或 ID，如 inbox、sent、1' },
+  unread: { type: 'boolean', description: '仅看未读邮件' },
   keyword: { type: 'string', description: '搜索关键词' },
   room: { type: 'string', description: '教室名称关键词，如 一教104、48教512' },
   building: { type: 'string', description: '楼栋或分组关键词，如 一教、48教、立德楼' },
-  period: { type: 'string', description: '节次，如 5、5-8、5,6,7' }
+  period: { type: 'string', description: '节次，如 5、5-8、5,6,7' },
+  netPayType: {
+    type: 'string',
+    enum: ['all', 'account', 'product', 'package'],
+    flag: 'type',
+    description: '缴费记录类型：全部 / 账户充值 / 产品充值 / 套餐购买'
+  }
 };
 
 const TOOLS = [
@@ -208,6 +216,34 @@ const TOOLS = [
     actions: {
       free: { date: 'date', building: 'building', period: 'period', room: 'room' },
       show: { room: true, date: 'date', period: 'period' }
+    }
+  },
+  {
+    name: 'cuc_net',
+    description: '校园网自助平台只读查询（inet.cuc.edu.cn）。action：status（账户概览、在线设备与产品套餐）、devices（在线设备）、profile（个人资料与有效流量包）、mac（无感知认证开关与已授权设备）、packages（当前流量与可订购套餐）、suspension（报停状态与记录）、auth-log（认证日志，可选 from、to、page、size、all）、detail-log（上网明细，可选 from、to、page、size、all）、pay-log（缴费清单，可选 from、to、type、page、size、all）。个人学工号、姓名、手机号、邮箱与 MAC 默认脱敏。',
+    path: ['net'],
+    actions: {
+      status: {},
+      devices: {},
+      profile: {},
+      mac: {},
+      packages: {},
+      suspension: {},
+      'auth-log': { from: 'from', to: 'to', page: 'page', size: 'size', all: 'all' },
+      'detail-log': { from: 'from', to: 'to', page: 'page', size: 'size', all: 'all' },
+      'pay-log': { from: 'from', to: 'to', type: 'netPayType', page: 'page', size: 'size', all: 'all' }
+    }
+  },
+  {
+    name: 'cuc_mail',
+    description: '校内邮箱只读查询（mail.cuc.edu.cn / 网易企业邮）。action：status（邮箱认证状态）、unread（未读邮件数与文件夹统计）、folders（文件夹列表）、list（邮件列表，默认收件箱，可选 folder、unread、search、page、size、all）、show（只读邮件正文与附件，需要 id，不会标记已读）。学工号邮箱与收件人默认脱敏。',
+    path: ['mail'],
+    actions: {
+      status: {},
+      unread: {},
+      folders: {},
+      list: { folder: 'folder', unread: 'unread', search: 'search', page: 'page', size: 'size', all: 'all' },
+      show: { id: true }
     }
   },
   {

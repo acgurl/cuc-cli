@@ -14,6 +14,8 @@ module.exports = Object.assign(
   require('./academic'),
   require('./lms'),
   require('./classroom'),
+  require('./inet'),
+  require('./mail'),
   {
     numberOrNull: numberOrNull,
     htmlToText: htmlToText

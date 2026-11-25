@@ -5,7 +5,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadConfig, loadSession, configPath, sessionPath, opacPath, loadOpacCookies, saveOpacCookies, clearOpacCookies } = require('../src/store');
+const {
+  loadConfig, loadSession, configPath, sessionPath,
+  opacPath, loadOpacCookies, saveOpacCookies, clearOpacCookies,
+  mailPath, loadMailSession, saveMailSession, clearMailSession
+} = require('../src/store');
 const { CookieJar } = require('../src/cookies');
 
 function withHome(fn) {
@@ -102,5 +106,51 @@ test('损坏的馆藏检索 Cookie 文件提示重新 auth', function () {
   withHome(function () {
     fs.writeFileSync(opacPath(), '{ not json', 'utf8');
     assert.throws(loadOpacCookies, /Cookie 文件损坏，请运行 cuc lib book auth/);
+  });
+});
+
+test('校内邮箱会话独立保存、脱敏与清除', function () {
+  withHome(function () {
+    assert.equal(loadMailSession(), null);
+    const jar = new CookieJar();
+    jar.add({
+      name: 'Coremail.sid',
+      value: 'FAKE_SID_TOKEN',
+      domain: 'mail.qiye.163.com',
+      hostOnly: true,
+      path: '/',
+      expires: null
+    });
+    const saved = saveMailSession(jar, {
+      source: 'sms',
+      email: '209999999999@mails.cuc.edu.cn',
+      origin: 'https://mail.qiye.163.com',
+      sid: 'FAKE_SID_TOKEN'
+    });
+    assert.equal(saved.version, 1);
+    assert.equal(saved.email, '20***@mails.cuc.edu.cn');
+    assert.ok(fs.existsSync(mailPath()));
+
+    const raw = JSON.parse(fs.readFileSync(mailPath(), 'utf8'));
+    assert.equal(raw.email, '20***@mails.cuc.edu.cn');
+
+    const loaded = loadMailSession();
+    assert.ok(loaded);
+    assert.equal(loaded.source, 'sms');
+    assert.equal(loaded.email, '20***@mails.cuc.edu.cn');
+    assert.equal(loaded.origin, 'https://mail.qiye.163.com');
+    assert.equal(loaded.sid, 'FAKE_SID_TOKEN');
+    assert.equal(loaded.jar.cookies.length, 1);
+
+    assert.equal(clearMailSession(), true);
+    assert.equal(loadMailSession(), null);
+    assert.equal(clearMailSession(), false);
+  });
+});
+
+test('损坏的校内邮箱会话文件提示重新 auth', function () {
+  withHome(function () {
+    fs.writeFileSync(mailPath(), '{ not json', 'utf8');
+    assert.throws(loadMailSession, /校内邮箱会话文件损坏，请运行 cuc mail auth/);
   });
 });

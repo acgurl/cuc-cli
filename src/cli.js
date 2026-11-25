@@ -13,6 +13,8 @@ const { handleVisitor } = require('./commands/visitor');
 const { handleLms, LMS_USAGE } = require('./commands/lms');
 const { handleLibrary, LIBRARY_USAGE } = require('./commands/library');
 const { handleRoom, ROOM_USAGE } = require('./commands/room');
+const { handleNet, NET_USAGE } = require('./commands/net');
+const { handleMail, MAIL_USAGE } = require('./commands/mail');
 const { handleMcp, MCP_USAGE } = require('./commands/mcp');
 const { BOOLEAN_FLAGS } = require('./flags');
 const { version: VERSION } = require('../package.json');
@@ -127,6 +129,12 @@ function helpText() {
     '空闲教室（workflow.cuc.edu.cn）',
     ...ROOM_USAGE,
     '',
+    '校园网（inet.cuc.edu.cn）',
+    ...NET_USAGE,
+    '',
+    '校内邮箱（mail.cuc.edu.cn / 网易企业邮）',
+    ...MAIL_USAGE,
+    '',
     'MCP 服务',
     ...MCP_USAGE,
     '',
@@ -171,6 +179,11 @@ const COMMANDS = {
   library: function (positionals, flags) { return handleLibrary(positionals, flags); },
   room: function (positionals, flags) { return handleRoom(positionals, flags); },
   classroom: function (positionals, flags) { return handleRoom(positionals, flags); },
+  net: function (positionals, flags) { return handleNet(positionals, flags); },
+  inet: function (positionals, flags) { return handleNet(positionals, flags); },
+  network: function (positionals, flags) { return handleNet(positionals, flags); },
+  mail: function (positionals, flags) { return handleMail(positionals, flags); },
+  email: function (positionals, flags) { return handleMail(positionals, flags); },
   mcp: function (positionals, flags) { return handleMcp(positionals, flags); }
 };
 
