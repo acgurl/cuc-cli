@@ -13,6 +13,7 @@ const { handleVisitor } = require('./commands/visitor');
 const { handleLms, LMS_USAGE } = require('./commands/lms');
 const { handleLibrary, LIBRARY_USAGE } = require('./commands/library');
 const { handleRoom, ROOM_USAGE } = require('./commands/room');
+const { handleMcp, MCP_USAGE } = require('./commands/mcp');
 const { BOOLEAN_FLAGS } = require('./flags');
 const { version: VERSION } = require('../package.json');
 
@@ -27,6 +28,10 @@ function parseArgs(argv) {
     }
     if (arg === '--version' || arg === '-v') {
       flags.version = true;
+      continue;
+    }
+    if (arg === '-d') {
+      flags.background = true;
       continue;
     }
     if (arg.indexOf('--') === 0) {
@@ -122,6 +127,9 @@ function helpText() {
     '空闲教室（workflow.cuc.edu.cn）',
     ...ROOM_USAGE,
     '',
+    'MCP 服务',
+    ...MCP_USAGE,
+    '',
     '通用选项',
     '  --json                         输出 JSON（个人身份字段默认脱敏）',
     '  --no-color                     关闭颜色',
@@ -162,7 +170,8 @@ const COMMANDS = {
   lib: function (positionals, flags) { return handleLibrary(positionals, flags); },
   library: function (positionals, flags) { return handleLibrary(positionals, flags); },
   room: function (positionals, flags) { return handleRoom(positionals, flags); },
-  classroom: function (positionals, flags) { return handleRoom(positionals, flags); }
+  classroom: function (positionals, flags) { return handleRoom(positionals, flags); },
+  mcp: function (positionals, flags) { return handleMcp(positionals, flags); }
 };
 
 async function dispatch(parsed) {
