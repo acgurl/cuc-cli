@@ -16,6 +16,7 @@ module.exports = Object.assign(
   require('./classroom'),
   require('./inet'),
   require('./mail'),
+  require('./portal'),
   {
     numberOrNull: numberOrNull,
     htmlToText: htmlToText

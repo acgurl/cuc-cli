@@ -14,7 +14,8 @@ const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 
 const ALLOWED_ROOTS = new Set([
   'status', 'tt', 'timetable', 'jw', 'card', 'activity', 'act',
-  'msg', 'message', 'inbox', 'visitor', 'visit', 'lms', 'lib', 'library',
+  'msg', 'message', 'inbox', 'notice', 'notices', 'portal',
+  'visitor', 'visit', 'lms', 'lib', 'library',
   'room', 'classroom', 'net', 'inet', 'network', 'mail', 'email'
 ]);
 
@@ -45,6 +46,14 @@ const INDEX = {
     'GET /card/tx?from=2026-10-01&to=2026-10-24',
     'GET /activity/show/53',
     'GET /msg/list?filter=unread&size=10',
+    'GET /notice/columns',
+    'GET /notice/list?size=10',
+    'GET /notice/show/<id>',
+    'GET /portal/summary',
+    'GET /portal/todo',
+    'GET /portal/schedule',
+    'GET /portal/services?search=教务',
+    'GET /portal/profile',
     'GET /visitor/my?status=pending',
     'GET /lms/courses?term=2026-1',
     'GET /lms/todo',

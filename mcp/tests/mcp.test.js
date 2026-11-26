@@ -11,7 +11,7 @@ test('工具列表覆盖全部只读命令', function () {
   const tools = listTools();
   assert.deepStrictEqual(
     tools.map(function (tool) { return tool.name; }),
-    ['cuc_status', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_library_seat', 'cuc_library_space', 'cuc_room', 'cuc_net', 'cuc_mail', 'cuc_request']
+    ['cuc_status', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_notice', 'cuc_portal', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_library_seat', 'cuc_library_space', 'cuc_room', 'cuc_net', 'cuc_mail', 'cuc_request']
   );
 
   const expected = {
@@ -20,6 +20,8 @@ test('工具列表覆盖全部只读命令', function () {
     cuc_card: ['balance', 'bills', 'tx', 'dict'],
     cuc_activity: ['list', 'home', 'show', 'categories', 'my', 'favorites', 'tickets', 'calendar'],
     cuc_message: ['list', 'show', 'apps'],
+    cuc_notice: ['list', 'show', 'columns'],
+    cuc_portal: ['summary', 'todo', 'schedule', 'services', 'profile'],
     cuc_visitor: ['my', 'pending', 'show', 'info'],
     cuc_lms: ['courses', 'todo', 'notices', 'notice', 'scores', 'exams', 'course', 'public'],
     cuc_library: ['status', 'db', 'news'],
@@ -89,6 +91,22 @@ test('buildRequest 映射活动、消息与访客参数', function () {
   assert.deepStrictEqual(
     buildRequest('cuc_message', { action: 'show', id: '1280635492644012', msgId: '1280635492639744' }),
     { path: '/msg/show', query: { id: '1280635492644012', 'msg-id': '1280635492639744' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_notice', { action: 'list', column: '校园公告', unread: true, size: 10 }),
+    { path: '/notice/list', query: { column: '校园公告', unread: true, size: 10 } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_notice', { action: 'show', id: '60912E0075FCC5B2E063210B10AC76CE' }),
+    { path: '/notice/show', query: { id: '60912E0075FCC5B2E063210B10AC76CE' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_portal', { action: 'services', search: '教务', category: '系统' }),
+    { path: '/portal/services', query: { search: '教务', category: '系统' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_portal', { action: 'summary' }),
+    { path: '/portal/summary', query: {} }
   );
   assert.deepStrictEqual(
     buildRequest('cuc_visitor', { action: 'my', status: 'pending', all: false }),
@@ -269,7 +287,7 @@ test('initialize 回显协议版本并声明工具能力', async function () {
 test('tools/list 返回全部工具，ping 返回空结果', async function () {
   const handle = createMcp({ request: async function () { return {}; } });
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 16);
+  assert.strictEqual(list.result.tools.length, 18);
   const ping = await handle({ jsonrpc: '2.0', id: 3, method: 'ping' });
   assert.deepStrictEqual(ping.result, {});
 });

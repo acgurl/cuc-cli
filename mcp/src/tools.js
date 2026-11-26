@@ -66,8 +66,9 @@ const PARAMS = {
   msgId: { type: 'string', flag: 'msg-id', description: '消息 ID（与收件箱 ID 不同时使用）' },
   app: { type: 'string', description: '应用名称或 ID' },
   filter: { type: 'string', enum: ['all', 'unread', 'collected'], description: '全部 / 未读 / 收藏' },
+  column: { type: 'string', description: '公告栏目名称或 ID' },
   folder: { type: 'string', description: '邮箱文件夹名称或 ID，如 inbox、sent、1' },
-  unread: { type: 'boolean', description: '仅看未读邮件' },
+  unread: { type: 'boolean', description: '仅看未读' },
   keyword: { type: 'string', description: '搜索关键词' },
   room: { type: 'string', description: '教室名称关键词，如 一教104、48教512' },
   building: { type: 'string', description: '楼栋或分组关键词，如 一教、48教、立德楼' },
@@ -170,6 +171,28 @@ const TOOLS = [
       list: { app: 'app', filter: 'filter', search: 'search', page: 'page', size: 'size', all: 'all' },
       show: { id: true, msgId: 'msgId', app: 'app' },
       apps: { search: 'search' }
+    }
+  },
+  {
+    name: 'cuc_notice',
+    description: '全校官方校园公告查询（i.cuc.edu.cn/qljggfw）。action：list（公告列表，可选 column、search、unread、page、size、all）、show（公告详情与正文附件，需要 id）、columns（公告栏目列表）。',
+    path: ['notice'],
+    actions: {
+      list: { column: 'column', search: 'search', unread: 'unread', page: 'page', size: 'size', all: 'all' },
+      show: { id: true },
+      columns: {}
+    }
+  },
+  {
+    name: 'cuc_portal',
+    description: '信息门户聚合查询（i.cuc.edu.cn）。action：summary（门户概览：身份、待办、日程与最新公告）、todo（门户行政待办与畅课作业待办）、schedule（门户日程与 1~12 节次时间配置）、services（校内服务目录与常用电话入口，可选 search、category）、profile（门户身份与组织归属，个人字段默认脱敏）。',
+    path: ['portal'],
+    actions: {
+      summary: {},
+      todo: {},
+      schedule: {},
+      services: { search: 'search', category: 'category' },
+      profile: {}
     }
   },
   {

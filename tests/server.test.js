@@ -116,6 +116,23 @@ test('buildArgv 把路径映射为命令、把查询参数映射为选项', func
     buildArgv(url('/mail/show/AL6AQgAdKoTxe8hghmp-I4qp')),
     ['mail', 'show', 'AL6AQgAdKoTxe8hghmp-I4qp', '--json']
   );
+  assert.deepStrictEqual(buildArgv(url('/notice/columns')), ['notice', 'columns', '--json']);
+  assert.deepStrictEqual(
+    buildArgv(url('/notice/list?column=校园公告&unread=1&size=10')),
+    ['notice', 'list', '--column', '校园公告', '--unread', '--size', '10', '--json']
+  );
+  assert.deepStrictEqual(
+    buildArgv(url('/notice/show/60912E0075FCC5B2E063210B10AC76CE')),
+    ['notice', 'show', '60912E0075FCC5B2E063210B10AC76CE', '--json']
+  );
+  assert.deepStrictEqual(buildArgv(url('/portal/summary')), ['portal', 'summary', '--json']);
+  assert.deepStrictEqual(buildArgv(url('/portal/todo')), ['portal', 'todo', '--json']);
+  assert.deepStrictEqual(buildArgv(url('/portal/schedule')), ['portal', 'schedule', '--json']);
+  assert.deepStrictEqual(
+    buildArgv(url('/portal/services?search=教务&category=系统')),
+    ['portal', 'services', '--search', '教务', '--category', '系统', '--json']
+  );
+  assert.deepStrictEqual(buildArgv(url('/portal/profile')), ['portal', 'profile', '--json']);
 });
 
 test('buildArgv 处理布尔选项并忽略重复项', function () {

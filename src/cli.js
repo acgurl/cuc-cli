@@ -9,6 +9,8 @@ const { handleJw, JW_USAGE } = require('./commands/jw');
 const { handleCard } = require('./commands/card');
 const { handleActivity } = require('./commands/activity');
 const { handleMessage } = require('./commands/message');
+const { handleNotice, NOTICE_USAGE } = require('./commands/notice');
+const { handlePortal, PORTAL_USAGE } = require('./commands/portal');
 const { handleVisitor } = require('./commands/visitor');
 const { handleLms, LMS_USAGE } = require('./commands/lms');
 const { handleLibrary, LIBRARY_USAGE } = require('./commands/library');
@@ -113,6 +115,12 @@ function helpText() {
     '  cuc msg show ID [--msg-id MSGID] [--app NAME|ID]',
     '  cuc msg apps [--search TEXT]',
     '',
+    '校园公告（i.cuc.edu.cn）',
+    ...NOTICE_USAGE,
+    '',
+    '信息门户（i.cuc.edu.cn）',
+    ...PORTAL_USAGE,
+    '',
     '访客门户',
     '  cuc visitor my [--status NAME|ID] [--keyword TEXT] [--from DATE] [--to DATE]',
     '                 [--page N] [--size N] [--all]',
@@ -172,6 +180,9 @@ const COMMANDS = {
   msg: function (positionals, flags) { return handleMessage(positionals, flags); },
   message: function (positionals, flags) { return handleMessage(positionals, flags); },
   inbox: function (positionals, flags) { return handleMessage(positionals, flags); },
+  notice: function (positionals, flags) { return handleNotice(positionals, flags); },
+  notices: function (positionals, flags) { return handleNotice(positionals, flags); },
+  portal: function (positionals, flags) { return handlePortal(positionals, flags); },
   visitor: function (positionals, flags) { return handleVisitor(positionals, flags); },
   visit: function (positionals, flags) { return handleVisitor(positionals, flags); },
   lms: function (positionals, flags) { return handleLms(positionals, flags); },
