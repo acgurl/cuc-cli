@@ -8,6 +8,5 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
-# 调研报告与发布包只保留在本地，避免个人信息进入仓库
-docs/
+# 发布包只保留在本地
 release/
