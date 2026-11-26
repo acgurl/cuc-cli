@@ -63,7 +63,7 @@ function loadHttpConfig(env, overrides) {
     .map(function (item) { return item.trim(); })
     .filter(Boolean);
 
-  return {
+  const httpConfig = {
     host: host,
     port: port,
     key: key,
@@ -71,6 +71,21 @@ function loadHttpConfig(env, overrides) {
     heartbeatMs: Number(source.CUC_MCP_HEARTBEAT_MS) || DEFAULT_HEARTBEAT_MS,
     sessionTtlMs: Number(source.CUC_MCP_SESSION_TTL_MS) || DEFAULT_SESSION_TTL_MS
   };
+  const multiTenant = opts.multiTenant !== undefined
+    ? Boolean(opts.multiTenant)
+    : /^(1|true|yes)$/i.test(String(source.CUC_MCP_MULTI_TENANT || source.CUC_MULTI_TENANT || '').trim());
+  if (multiTenant) {
+    httpConfig.multiTenant = true;
+  }
+  const rawMaxSessions = opts.maxSessions !== undefined ? opts.maxSessions : source.CUC_MCP_MAX_SESSIONS;
+  if (rawMaxSessions !== undefined && rawMaxSessions !== null && rawMaxSessions !== '') {
+    const maxSessions = Number(rawMaxSessions);
+    if (!Number.isInteger(maxSessions) || maxSessions < 1) {
+      throw new Error('CUC_MCP_MAX_SESSIONS 必须是正整数：' + rawMaxSessions);
+    }
+    httpConfig.maxSessions = maxSessions;
+  }
+  return httpConfig;
 }
 
 function createMcp(options) {
@@ -78,8 +93,14 @@ function createMcp(options) {
   const request = opts.request;
   if (typeof request !== 'function') throw new Error('createMcp 需要 request 函数');
 
+  const multiTenant = Boolean(opts.multiTenant);
   const progressIntervalMs = Number(opts.progressIntervalMs) || DEFAULT_PROGRESS_INTERVAL_MS;
   const inflight = new Map();
+
+  function inflightKey(ctx, requestId) {
+    const prefix = ctx && ctx.sessionId ? String(ctx.sessionId) + ':' : '';
+    return prefix + String(requestId);
+  }
 
   function emitProgress(emit, token, elapsedMs) {
     const seconds = Math.max(0, Math.round(elapsedMs / 1000));
@@ -117,10 +138,14 @@ function createMcp(options) {
   function toolError(error, controller) {
     if (controller.signal.aborted || (error && error.cancelled)) throw cancelledError();
     const status = error && error.status ? '（HTTP ' + error.status + '）' : '';
+    const authHint =
+      multiTenant && error && error.status === 401
+        ? '（当前用户未登录或会话已过期，网页对话中已弹出登录卡片，请引导用户先完成登录再重试，切勿要求运行命令行或索要账号密码/验证码）'
+        : '';
     return {
       content: [{
         type: 'text',
-        text: 'cuc 服务调用失败' + status + '：' + (error && error.message ? error.message : String(error))
+        text: 'cuc 服务调用失败' + status + '：' + (error && error.message ? error.message : String(error)) + authHint
       }],
       isError: true
     };
@@ -132,15 +157,21 @@ function createMcp(options) {
 
     let spec;
     try {
-      spec = buildRequest(name, args);
+      spec = buildRequest(name, args, { multiTenant: multiTenant });
     } catch (error) {
       const invalid = new Error(error.message);
       invalid.rpcCode = -32602;
       throw invalid;
     }
 
+    if (multiTenant && !ctx.profile) {
+      const missingProfile = new Error('多租户模式缺少用户身份（X-CUC-Profile）');
+      missingProfile.rpcCode = -32602;
+      throw missingProfile;
+    }
+
     const controller = abortControllerFor(ctx);
-    const requestKey = ctx.id === undefined || ctx.id === null ? null : String(ctx.id);
+    const requestKey = ctx.id === undefined || ctx.id === null ? null : inflightKey(ctx, ctx.id);
     if (requestKey !== null) inflight.set(requestKey, controller);
 
     const timer = startProgress(emit, ctx.progressToken);
@@ -148,7 +179,10 @@ function createMcp(options) {
       const requestOptions = { signal: controller.signal };
       if (spec.method) requestOptions.method = spec.method;
       if (spec.body !== undefined) requestOptions.body = spec.body;
-      if (ctx.profile && !(spec.query && spec.query.profile)) {
+      if (multiTenant) {
+        if (spec.query && spec.query.profile !== undefined) delete spec.query.profile;
+        requestOptions.profile = ctx.profile;
+      } else if (ctx.profile && !(spec.query && spec.query.profile)) {
         requestOptions.profile = ctx.profile;
       }
       const data = await request(spec.path, spec.query, requestOptions);
@@ -183,20 +217,24 @@ function createMcp(options) {
     }
   }
 
-  function onNotification(message) {
+  function onNotification(message, ctx) {
     if (message.method !== 'notifications/cancelled') return;
     const params = message.params || {};
     if (params.requestId === undefined || params.requestId === null) return;
-    const controller = inflight.get(String(params.requestId));
+    const controller = inflight.get(inflightKey(ctx, params.requestId));
     if (controller) controller.abort();
   }
 
+  const instructions = multiTenant
+    ? '支持只读查询。当前运行在多租户隔离模式，用户身份由服务端网关自动绑定，无需传递 profile，且认证与配置管理接口均已从对话工具中移除。调用业务查询前可先用 cuc_status 确认会话有效；若未登录、会话过期或返回 401/认证错误，网页端会在对话中直接展示扫码登录卡片（也可在网页设置面板中绑定统一认证、校内邮箱或校园网），请告知用户先完成登录再重试查询，切勿要求运行命令行或向用户索要账号密码与验证码。'
+    : '支持只读查询、多用户配置管理（cuc_profile）及通过 cuc_auth 进行统一认证微信扫码、馆藏 OPAC、校内邮箱与校园网认证/注销。所有业务查询、cuc_status 与 cuc_auth 均支持可选 profile 参数以指定用户配置；未指定时使用当前激活配置或会话默认配置。调用业务查询前可先用 cuc_status 确认会话有效；若未登录或会话过期，可调用 cuc_auth(action="login") 获取二维码并用 cuc_auth(action="poll") 等待登录完成。';
+
   return createMessageHandler({
-    listTools: listTools,
+    listTools: function () { return listTools({ multiTenant: multiTenant }); },
     callTool: callTool,
     onNotification: onNotification,
     serverInfo: { name: 'cuc-cli-mcp', version: VERSION },
-    instructions: '支持只读查询、多用户配置管理（cuc_profile）及通过 cuc_auth 进行统一认证微信扫码、馆藏 OPAC、校内邮箱与校园网认证/注销。所有业务查询、cuc_status 与 cuc_auth 均支持可选 profile 参数以指定用户配置；未指定时使用当前激活配置或会话默认配置。调用业务查询前可先用 cuc_status 确认会话有效；若未登录或会话过期，可调用 cuc_auth(action="login") 获取二维码并用 cuc_auth(action="poll") 等待登录完成。'
+    instructions: instructions
   });
 }
 
@@ -250,13 +288,18 @@ function startHttp(env, overrides) {
   const { createHttpServer } = require('./http');
   const config = loadConfig(env, overrides);
   const httpConfig = loadHttpConfig(env, overrides);
-  const handle = createMcp({ request: createClient(config) });
+  const handle = createMcp({
+    request: createClient(config),
+    multiTenant: Boolean(httpConfig.multiTenant)
+  });
   const server = createHttpServer({
     handle: handle,
     key: httpConfig.key,
     origins: httpConfig.origins,
     heartbeatMs: httpConfig.heartbeatMs,
-    sessionTtlMs: httpConfig.sessionTtlMs
+    sessionTtlMs: httpConfig.sessionTtlMs,
+    maxSessions: httpConfig.maxSessions,
+    multiTenant: Boolean(httpConfig.multiTenant)
   });
 
   server.on('error', function (error) {

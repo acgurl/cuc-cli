@@ -9,9 +9,10 @@ const { STREAMABLE_HTTP_VERSIONS } = require('./protocol');
 const MAX_BODY_BYTES = 1024 * 1024;
 const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-function readProfile(req, url) {
+function readProfile(req, url, options) {
+  const allowQuery = !options || options.allowQuery !== false;
   let raw = null;
-  if (url && url.searchParams.has('profile')) {
+  if (allowQuery && url && url.searchParams.has('profile')) {
     raw = url.searchParams.get('profile');
   } else if (typeof req.headers['x-cuc-profile'] === 'string') {
     raw = req.headers['x-cuc-profile'].trim();
@@ -153,9 +154,11 @@ function createHttpServer(options) {
   const allowAnyOrigin = origins.indexOf('*') !== -1;
   const heartbeatMs = opts.heartbeatMs || 15000;
   const sessionTtlMs = opts.sessionTtlMs || 30 * 60 * 1000;
+  const maxSessions = opts.maxSessions || 1000;
+  const multiTenant = Boolean(opts.multiTenant);
   const logging = opts.log !== false;
 
-  const store = new SessionStore({ ttlMs: sessionTtlMs });
+  const store = new SessionStore({ ttlMs: sessionTtlMs, maxSessions: maxSessions });
 
   function sessionFromHeader(req) {
     const value = req.headers['mcp-session-id'];
@@ -201,6 +204,7 @@ function createHttpServer(options) {
       if (!res.writableEnded) controller.abort();
     });
     return {
+      sessionId: session.id,
       emit: useSse ? function (payload) { sendEvent(res, payload); } : function () {},
       signal: controller.signal,
       profile: profile || null
@@ -237,7 +241,7 @@ function createHttpServer(options) {
 
     let reqProfile = null;
     try {
-      reqProfile = readProfile(req, url);
+      reqProfile = readProfile(req, url, { allowQuery: !multiTenant });
     } catch (error) {
       return sendJson(res, error.status || 400, { error: error.message });
     }
@@ -249,7 +253,10 @@ function createHttpServer(options) {
     const resolved = resolveStreamableSession(req, res, parsed.messages);
     if (!resolved) return;
     const session = resolved.session;
-    if (resolved.initialize && reqProfile) {
+    if (multiTenant && session.profile && reqProfile && reqProfile !== session.profile) {
+      return sendJson(res, 403, { error: '会话绑定的用户配置与请求头不一致' });
+    }
+    if ((resolved.initialize || (multiTenant && !session.profile)) && reqProfile) {
       session.profile = reqProfile;
     }
     const effectiveProfile = reqProfile || session.profile || null;
@@ -310,7 +317,7 @@ function createHttpServer(options) {
   function legacySse(req, res, url) {
     let reqProfile = null;
     try {
-      reqProfile = readProfile(req, url);
+      reqProfile = readProfile(req, url, { allowQuery: !multiTenant });
     } catch (error) {
       return sendJson(res, error.status || 400, { error: error.message });
     }
@@ -334,7 +341,7 @@ function createHttpServer(options) {
   async function legacyPost(req, res, url) {
     let reqProfile = null;
     try {
-      reqProfile = readProfile(req, url);
+      reqProfile = readProfile(req, url, { allowQuery: !multiTenant });
     } catch (error) {
       return sendJson(res, error.status || 400, { error: error.message });
     }
@@ -345,6 +352,12 @@ function createHttpServer(options) {
     if (!session || session.kind !== 'sse') {
       return sendRpcError(res, 404, -32600, '会话不存在或已关闭');
     }
+    if (multiTenant && session.profile && reqProfile && reqProfile !== session.profile) {
+      return sendJson(res, 403, { error: '会话绑定的用户配置与请求头不一致' });
+    }
+    if (multiTenant && !session.profile && reqProfile) {
+      session.profile = reqProfile;
+    }
     store.touch(session);
 
     const parsed = await readRpcMessages(req, res);
@@ -354,6 +367,7 @@ function createHttpServer(options) {
     res.end('Accepted');
 
     const context = {
+      sessionId: session.id,
       emit: function (payload) { sendEvent(session.res, payload); },
       signal: session.controller.signal,
       profile: reqProfile || session.profile || null

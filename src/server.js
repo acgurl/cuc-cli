@@ -5,7 +5,10 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { authorize: authorizeRequest } = require('./http-auth');
 const { HTTP_BLOCKED_FLAGS: BLOCKED_FLAGS, HTTP_BOOLEAN_FLAGS: BOOLEAN_FLAGS } = require('./flags');
-const { CODES } = require('./errors');
+const { CUCError, CODES, exitCodeFor } = require('./errors');
+const Out = require('./output');
+const privacy = require('./privacy');
+const { parseArgs, dispatch } = require('./cli');
 const store = require('./store');
 const { createLoginManager } = require('./auth/login-manager');
 
@@ -44,6 +47,7 @@ const INDEX = {
     'POST /profiles',
     'POST /profiles/use',
     'DELETE /profiles/<name>',
+    'GET /auth/status',
     'POST /auth/login/wechat?profile=alice',
     'GET /auth/login/wechat/<taskId>?wait=1',
     'GET /auth/login/wechat/<taskId>/qr',
@@ -117,8 +121,17 @@ function validateProfileOrThrow(value) {
   }
 }
 
-function extractProfile(req, url) {
+function isMultiTenantEnabled(opts) {
+  if (opts && opts.multiTenant !== undefined) return Boolean(opts.multiTenant);
+  return /^(1|true|yes)$/i.test(String(process.env.CUC_MULTI_TENANT || '').trim());
+}
+
+function extractProfile(req, url, options) {
+  const multiTenant = Boolean(options && options.multiTenant);
   if (url.searchParams.has('profile')) {
+    if (multiTenant) {
+      throw httpError(400, '多租户模式下不允许通过查询参数指定 profile');
+    }
     return validateProfileOrThrow(url.searchParams.get('profile'));
   }
   const rawHeader = req.headers['x-cuc-profile'];
@@ -181,6 +194,7 @@ function runCli(argv, options) {
   delete env.CUC_SERVER_KEY;
   // 网关调用不得继承本地终端的原文开关。
   delete env.CUC_SHOW_PII;
+  delete env.CUC_PROFILE;
   if (opts.profile) {
     env.CUC_PROFILE = opts.profile;
   }
@@ -206,6 +220,104 @@ function runCli(argv, options) {
       });
     });
   });
+}
+
+async function runInProcess(argv, options) {
+  const opts = options || {};
+  const timeoutMs = Number(opts.timeout) || DEFAULT_TIMEOUT_MS;
+  const stdoutChunks = [];
+  const stderrChunks = [];
+  let outputBytes = 0;
+  let overflowed = false;
+
+  const sink = {
+    color: false,
+    writeStdout: function (text) {
+      const str = String(text);
+      outputBytes += Buffer.byteLength(str, 'utf8');
+      if (outputBytes > MAX_OUTPUT_BYTES) {
+        overflowed = true;
+        return;
+      }
+      stdoutChunks.push(str);
+    },
+    writeStderr: function (text) {
+      stderrChunks.push(String(text));
+    }
+  };
+
+  let parsed;
+  try {
+    parsed = parseArgs(argv);
+  } catch (error) {
+    const code = error instanceof CUCError ? exitCodeFor(error) : 1;
+    const message = error && error.message ? error.message : String(error);
+    return { code: code, stdout: '', stderr: message, signal: null };
+  }
+
+  const effectiveProfile = opts.profile || (parsed.flags && parsed.flags.profile) || null;
+  if (effectiveProfile) {
+    try {
+      store.validateProfileName(effectiveProfile);
+    } catch (error) {
+      return {
+        code: error instanceof CUCError ? exitCodeFor(error) : 1,
+        stdout: '',
+        stderr: error && error.message ? error.message : String(error),
+        signal: null
+      };
+    }
+  }
+
+  let timer = null;
+  const timeoutPromise = new Promise(function (resolve) {
+    timer = setTimeout(function () {
+      resolve({
+        code: 124,
+        stdout: '',
+        stderr: '命令执行超时',
+        signal: 'SIGTERM'
+      });
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+
+  const execPromise = (async function () {
+    try {
+      await Out.runWithOutput(sink, function () {
+        return privacy.runWithPrivacy(false, function () {
+          return store.runWithProfile(effectiveProfile, function () {
+            return dispatch(parsed);
+          });
+        });
+      });
+      if (overflowed) {
+        return { code: 1, stdout: '', stderr: '命令输出超过上限', signal: null };
+      }
+      return {
+        code: 0,
+        stdout: stdoutChunks.join(''),
+        stderr: stderrChunks.join(''),
+        signal: null
+      };
+    } catch (error) {
+      const code = error instanceof CUCError ? exitCodeFor(error) : 1;
+      const message = error && error.message ? error.message : String(error);
+      const stderrText = stderrChunks.join('');
+      return {
+        code: code,
+        stdout: stdoutChunks.join(''),
+        stderr: stderrText ? stderrText + '\n' + message : message,
+        signal: null
+      };
+    }
+  })();
+
+  try {
+    return await Promise.race([execPromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function statusForExit(code) {
@@ -328,6 +440,11 @@ async function handleAuthRoute(req, res, url, authManager, profile) {
   const taskOpts = profile ? { profile: profile } : undefined;
 
   try {
+    if (segments.length === 2 && segments[1] === 'status') {
+      if (req.method !== 'GET') return sendMethodNotAllowed(res, 'GET');
+      return sendJson(res, 200, authManager.getAuthStatus());
+    }
+
     if (segments.length === 3 && segments[1] === 'login' && segments[2] === 'wechat') {
       if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
       const task = await authManager.startWechatLogin();
@@ -501,9 +618,10 @@ async function handleAuthRoute(req, res, url, authManager, profile) {
 function createHandler(options) {
   const opts = options || {};
   const expectedKey = opts.key;
-  const run = opts.runCli || runCli;
+  const run = opts.runCli || runInProcess;
   const timeout = opts.timeout || DEFAULT_TIMEOUT_MS;
   const logging = opts.log !== false;
+  const multiTenant = isMultiTenantEnabled(opts);
   let authManager = opts.authManager || null;
 
   function getAuthManager() {
@@ -533,18 +651,24 @@ function createHandler(options) {
 
     let requestedProfile = null;
     try {
-      requestedProfile = extractProfile(req, url);
+      requestedProfile = extractProfile(req, url, { multiTenant: multiTenant });
     } catch (error) {
       return sendJson(res, error.status || 400, { error: error.message });
     }
 
     if (url.pathname === '/profiles' || url.pathname.indexOf('/profiles/') === 0) {
+      if (multiTenant) {
+        return sendJson(res, 403, { error: '多租户模式下禁用配置管理接口' });
+      }
       return store.runWithProfile(requestedProfile, function () {
         return handleProfilesRoute(req, res, url);
       });
     }
 
     if (url.pathname === '/auth' || url.pathname.indexOf('/auth/') === 0) {
+      if (multiTenant && !requestedProfile) {
+        return sendJson(res, 400, { error: '多租户模式必须提供 X-CUC-Profile 请求头' });
+      }
       return store.runWithProfile(requestedProfile, function () {
         return handleAuthRoute(req, res, url, getAuthManager(), requestedProfile);
       });
@@ -555,6 +679,9 @@ function createHandler(options) {
     }
     if (url.pathname === '/' || url.pathname === '') {
       return sendJson(res, 200, INDEX);
+    }
+    if (multiTenant && !requestedProfile) {
+      return sendJson(res, 400, { error: '多租户模式必须提供 X-CUC-Profile 请求头' });
     }
 
     let argv;
@@ -597,7 +724,8 @@ function createServer(options) {
     runCli: opts.runCli,
     timeout: opts.timeout,
     log: opts.log,
-    authManager: opts.authManager
+    authManager: opts.authManager,
+    multiTenant: opts.multiTenant
   });
   const server = http.createServer(handler);
   server.on('close', function () {
@@ -649,5 +777,6 @@ module.exports = {
   buildArgv,
   authorize,
   statusForExit,
-  runCli
+  runCli,
+  runInProcess
 };

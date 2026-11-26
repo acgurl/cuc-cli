@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -11,6 +12,32 @@ const privacy = require('./privacy');
 const DEFAULT_PROFILE = 'default';
 const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const profileStorage = new AsyncLocalStorage();
+const profileLocks = new Map();
+
+function withProfileLock(key, fn) {
+  let task = fn;
+  let lockKeyName = key;
+  if (typeof key === 'function') {
+    task = key;
+    lockKeyName = 'session';
+  }
+  const lockKey = currentProfile() + ':' + (lockKeyName || 'session');
+  const prev = profileLocks.get(lockKey) || Promise.resolve();
+  const next = prev.then(
+    function () { return task(); },
+    function () { return task(); }
+  );
+  const tail = next.then(
+    function () {
+      if (profileLocks.get(lockKey) === tail) profileLocks.delete(lockKey);
+    },
+    function () {
+      if (profileLocks.get(lockKey) === tail) profileLocks.delete(lockKey);
+    }
+  );
+  profileLocks.set(lockKey, tail);
+  return next;
+}
 
 function validateProfileName(name) {
   if (typeof name !== 'string' || !PROFILE_NAME_PATTERN.test(name)) {
@@ -57,10 +84,59 @@ function ensureRootDir() {
   return dir;
 }
 
+function writeFileAtomic(file, text) {
+  const tmp = file + '.' + process.pid + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
+  try {
+    fs.writeFileSync(tmp, text, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw error;
+  }
+}
+
+function getStoreKey() {
+  const raw = process.env.CUC_STORE_KEY;
+  if (typeof raw !== 'string' || !raw) return null;
+  return crypto.createHash('sha256').update(raw, 'utf8').digest();
+}
+
+function encryptPayload(obj, key) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plaintext = Buffer.from(JSON.stringify(obj), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    __encrypted: 1,
+    alg: 'aes-256-gcm',
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    data: encrypted.toString('base64')
+  };
+}
+
+function decryptPayload(envelope, key) {
+  if (!key) {
+    throw new CUCError(CODES.INTERNAL, '会话文件已加密，缺少或错误的 CUC_STORE_KEY');
+  }
+  try {
+    const iv = Buffer.from(String(envelope.iv || ''), 'base64');
+    const tag = Buffer.from(String(envelope.tag || ''), 'base64');
+    const data = Buffer.from(String(envelope.data || ''), 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    return JSON.parse(decrypted);
+  } catch (error) {
+    throw new CUCError(CODES.INTERNAL, '会话文件已加密，缺少或错误的 CUC_STORE_KEY');
+  }
+}
+
 function writeProfilesMeta(data) {
   ensureRootDir();
   const text = JSON.stringify(data, null, 2) + '\n';
-  fs.writeFileSync(profilesMetaPath(), text, { encoding: 'utf8', mode: 0o600 });
+  writeFileAtomic(profilesMetaPath(), text);
 }
 
 function getActiveProfile() {
@@ -133,11 +209,28 @@ function readJson(file, fallback) {
 function writeJson(file, data) {
   ensureHome();
   const text = JSON.stringify(data, null, 2) + '\n';
-  fs.writeFileSync(file, text, { encoding: 'utf8', mode: 0o600 });
+  writeFileAtomic(file, text);
+}
+
+function readSensitiveJson(file, fallback) {
+  const data = readJson(file, fallback);
+  if (data && data.__encrypted === 1) {
+    return decryptPayload(data, getStoreKey());
+  }
+  return data;
+}
+
+function writeSensitiveJson(file, data) {
+  const key = getStoreKey();
+  if (key) {
+    writeJson(file, encryptPayload(data, key));
+    return;
+  }
+  writeJson(file, data);
 }
 
 function loadSession() {
-  const data = readJson(sessionPath(), null);
+  const data = readSensitiveJson(sessionPath(), null);
   if (!data || !Array.isArray(data.cookies) || !data.cookies.length) return null;
   const jar = CookieJar.fromJSON(data.cookies);
   if (!jar.cookies.length) return null;
@@ -146,7 +239,7 @@ function loadSession() {
   // 旧版本会话文件可能保存了完整学号/手机号和令牌用户名，加载时顺手回写脱敏值。
   if (username !== (data.username || null) || JSON.stringify(tokens) !== JSON.stringify(data.tokens || null)) {
     try {
-      writeJson(sessionPath(), Object.assign({}, data, { username: username, tokens: tokens }));
+      writeSensitiveJson(sessionPath(), Object.assign({}, data, { username: username, tokens: tokens }));
     } catch (error) {
       // 回写失败不应影响本次读取，下次保存会话时会再次脱敏。
     }
@@ -189,7 +282,7 @@ function saveSession(jar, options) {
     tokens: sanitizeTokens(opts.tokens),
     cookies: jar.toJSON()
   };
-  writeJson(sessionPath(), data);
+  writeSensitiveJson(sessionPath(), data);
   return data;
 }
 
@@ -210,8 +303,9 @@ function opacPath() {
 function loadOpacCookies() {
   let data;
   try {
-    data = readJson(opacPath(), null);
+    data = readSensitiveJson(opacPath(), null);
   } catch (error) {
+    if (error && error.message && error.message.includes('CUC_STORE_KEY')) throw error;
     throw new CUCError(CODES.INTERNAL, '馆藏检索 Cookie 文件损坏，请运行 cuc lib book auth 重新生成');
   }
   if (!data || !Array.isArray(data.cookies) || !data.cookies.length) return null;
@@ -230,7 +324,7 @@ function saveOpacCookies(jar) {
     updatedAt: new Date().toISOString(),
     cookies: jar.toJSON()
   };
-  writeJson(opacPath(), data);
+  writeSensitiveJson(opacPath(), data);
   return data;
 }
 
@@ -255,8 +349,9 @@ function mailPath() {
 function loadMailSession() {
   let data;
   try {
-    data = readJson(mailPath(), null);
+    data = readSensitiveJson(mailPath(), null);
   } catch (error) {
+    if (error && error.message && error.message.includes('CUC_STORE_KEY')) throw error;
     throw new CUCError(CODES.INTERNAL, '校内邮箱会话文件损坏，请运行 cuc mail auth 重新认证');
   }
   if (!data || !Array.isArray(data.cookies) || !data.cookies.length) return null;
@@ -284,7 +379,7 @@ function saveMailSession(jar, options) {
     updatedAt: new Date().toISOString(),
     cookies: jar.toJSON()
   };
-  writeJson(mailPath(), data);
+  writeSensitiveJson(mailPath(), data);
   return data;
 }
 
@@ -301,8 +396,9 @@ function clearMailSession() {
 function loadInetSession() {
   let data;
   try {
-    data = readJson(inetPath(), null);
+    data = readSensitiveJson(inetPath(), null);
   } catch (error) {
+    if (error && error.message && error.message.includes('CUC_STORE_KEY')) throw error;
     throw new CUCError(CODES.INTERNAL, '校园网会话文件损坏，请运行 cuc net login 重新登录');
   }
   if (!data || !Array.isArray(data.cookies) || !data.cookies.length) return null;
@@ -326,7 +422,7 @@ function saveInetSession(jar, options) {
     updatedAt: new Date().toISOString(),
     cookies: jar.toJSON()
   };
-  writeJson(inetPath(), data);
+  writeSensitiveJson(inetPath(), data);
   return data;
 }
 
@@ -488,6 +584,7 @@ module.exports = {
   getActiveProfile,
   currentProfile,
   runWithProfile,
+  withProfileLock,
   createProfile,
   setActiveProfile,
   deleteProfile,

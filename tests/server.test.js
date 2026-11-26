@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
-const { buildArgv, createHandler, authorize, statusForExit } = require('../src/server');
+const { buildArgv, createHandler, authorize, statusForExit, runInProcess } = require('../src/server');
 
 function url(pathname) {
   return new URL(pathname, 'http://localhost');
@@ -639,6 +639,118 @@ test('HTTP 多用户配置：query/header 透传、/profiles 管理与认证任�
     });
     manager.dispose();
   } finally {
+    if (previous === undefined) delete process.env.CUC_CLI_HOME;
+    else process.env.CUC_CLI_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('HTTP 多租户强隔离模式：禁用 /profiles、拒绝 ?profile=、强制要求 X-CUC-Profile', async function () {
+  const cliCalls = [];
+  const handler = createHandler({
+    key: 'test-key',
+    log: false,
+    multiTenant: true,
+    runCli: async function (argv, opts) {
+      cliCalls.push({ argv: argv, profile: opts.profile || null });
+      return { code: 0, stdout: JSON.stringify({ ok: true, profile: opts.profile || null }), stderr: '' };
+    }
+  });
+
+  await withServer(handler, async function (base) {
+    const indexRes = await fetch(base + '/', { headers: { 'X-API-Key': 'test-key' } });
+    assert.strictEqual(indexRes.status, 200);
+
+    const profilesRes = await fetch(base + '/profiles', { headers: { 'X-API-Key': 'test-key', 'X-CUC-Profile': 'alice' } });
+    assert.strictEqual(profilesRes.status, 403);
+
+    const missingHeader = await fetch(base + '/tt/today', { headers: { 'X-API-Key': 'test-key' } });
+    assert.strictEqual(missingHeader.status, 400);
+
+    const missingAuthHeader = await fetch(base + '/auth/logout', { method: 'POST', headers: { 'X-API-Key': 'test-key' } });
+    assert.strictEqual(missingAuthHeader.status, 400);
+
+    const queryAttempt = await fetch(base + '/tt/today?profile=bob', {
+      headers: { 'X-API-Key': 'test-key', 'X-CUC-Profile': 'alice' }
+    });
+    assert.strictEqual(queryAttempt.status, 400);
+
+    const okRes = await fetch(base + '/tt/today', {
+      headers: { 'X-API-Key': 'test-key', 'X-CUC-Profile': 'alice' }
+    });
+    assert.strictEqual(okRes.status, 200);
+    assert.deepStrictEqual(await okRes.json(), { ok: true, profile: 'alice' });
+  });
+
+  assert.deepStrictEqual(cliCalls, [{ argv: ['tt', 'today', '--json'], profile: 'alice' }]);
+});
+
+test('runInProcess 进程内并发调度隔离 profile、强制脱敏并映射错误码', async function () {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const store = require('../src/store');
+  const privacy = require('../src/privacy');
+  const { CookieJar } = require('../src/cookies');
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cuc-cli-inproc-'));
+  const previous = process.env.CUC_CLI_HOME;
+  process.env.CUC_CLI_HOME = home;
+  privacy.setRaw(true);
+  try {
+    store.runWithProfile('alice', function () {
+      const jar = new CookieJar();
+      jar.add({ name: 'CASTGC', value: 'TGT-A', domain: 'sso.cuc.edu.cn', hostOnly: true, path: '/', expires: null });
+      store.saveSession(jar, { source: 'wechat', username: '20260001' });
+      store.saveMailSession(jar, { source: 'sso', email: '20260001@mails.cuc.edu.cn', origin: 'https://mail.qiye.163.com', sid: 'sid-a' });
+    });
+
+    // 直接测试 runInProcess：未登录用户触发 AUTH_REQUIRED (退出码 2)
+    const unauth = await runInProcess(['tt', 'today', '--json'], { profile: 'bob' });
+    assert.strictEqual(unauth.code, 2);
+    assert.match(unauth.stderr, /未登录/);
+
+    // 已登录用户查询 mail status，且即使全局 raw=true，runInProcess 内也强制脱敏
+    const mailRes = await runInProcess(['mail', 'status', '--json'], { profile: 'alice' });
+    assert.strictEqual(mailRes.code, 0);
+    const mailJson = JSON.parse(mailRes.stdout);
+    assert.strictEqual(mailJson.loggedIn, true);
+    assert.strictEqual(mailJson.email, '20***@mails.cuc.edu.cn');
+    assert.strictEqual(privacy.isRaw(), true);
+
+    // 默认 createHandler 不传 runCli 时直接走 runInProcess，并发隔离不同用户
+    const handler = createHandler({ key: 'test-key', log: false, multiTenant: true });
+    await withServer(handler, async function (base) {
+      const [rAlice, rBob, authAlice, authBob] = await Promise.all([
+        fetch(base + '/mail/status', { headers: { 'X-API-Key': 'test-key', 'X-CUC-Profile': 'alice' } }),
+        fetch(base + '/tt/today', { headers: { 'X-API-Key': 'test-key', 'X-CUC-Profile': 'bob' } }),
+        fetch(base + '/auth/status', { headers: { 'X-API-Key': 'test-key', 'X-CUC-Profile': 'alice' } }),
+        fetch(base + '/auth/status', { headers: { 'X-API-Key': 'test-key', 'X-CUC-Profile': 'bob' } })
+      ]);
+
+      assert.strictEqual(rAlice.status, 200);
+      assert.strictEqual((await rAlice.json()).loggedIn, true);
+
+      assert.strictEqual(rBob.status, 401);
+      assert.strictEqual((await rBob.json()).exitCode, 2);
+
+      assert.strictEqual(authAlice.status, 200);
+      const stAlice = await authAlice.json();
+      assert.strictEqual(stAlice.profile, 'alice');
+      assert.strictEqual(stAlice.sso.loggedIn, true);
+      assert.strictEqual(stAlice.mail.loggedIn, true);
+      assert.strictEqual(stAlice.mail.email, '20***@mails.cuc.edu.cn');
+      assert.strictEqual(stAlice.net.loggedIn, false);
+      assert.strictEqual(stAlice.opac.loggedIn, false);
+
+      assert.strictEqual(authBob.status, 200);
+      const stBob = await authBob.json();
+      assert.strictEqual(stBob.profile, 'bob');
+      assert.strictEqual(stBob.sso.loggedIn, false);
+      assert.strictEqual(stBob.mail.loggedIn, false);
+    });
+  } finally {
+    privacy.setRaw(false);
     if (previous === undefined) delete process.env.CUC_CLI_HOME;
     else process.env.CUC_CLI_HOME = previous;
     fs.rmSync(home, { recursive: true, force: true });

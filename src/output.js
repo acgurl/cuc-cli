@@ -1,17 +1,44 @@
 'use strict';
 
+const { AsyncLocalStorage } = require('node:async_hooks');
+
 let colorEnabled = !!process.stdout.isTTY && !process.env.NO_COLOR;
+const outputStorage = new AsyncLocalStorage();
+
+function runWithOutput(sink, fn) {
+  return outputStorage.run(sink, fn);
+}
+
+function writeStdout(text) {
+  const sink = outputStorage.getStore();
+  if (sink && typeof sink.writeStdout === 'function') {
+    sink.writeStdout(text);
+    return;
+  }
+  process.stdout.write(text);
+}
+
+function writeStderr(text) {
+  const sink = outputStorage.getStore();
+  if (sink && typeof sink.writeStderr === 'function') {
+    sink.writeStderr(text);
+    return;
+  }
+  process.stderr.write(text);
+}
 
 function setColor(enabled) {
   colorEnabled = !!enabled;
 }
 
 function isColorEnabled() {
+  const sink = outputStorage.getStore();
+  if (sink && sink.color !== undefined) return !!sink.color;
   return colorEnabled;
 }
 
 function ansi(code, text) {
-  return colorEnabled ? '\u001b[' + code + 'm' + text + '\u001b[0m' : text;
+  return isColorEnabled() ? '\u001b[' + code + 'm' + text + '\u001b[0m' : text;
 }
 
 const bold = function (text) { return ansi('1', text); };
@@ -93,33 +120,33 @@ function renderTable(headers, rows, options) {
 
 function printTable(headers, rows, options) {
   if (!rows.length) {
-    process.stdout.write(dim('（无数据）') + '\n');
+    writeStdout(dim('（无数据）') + '\n');
     return;
   }
-  process.stdout.write(renderTable(headers, rows, options) + '\n');
+  writeStdout(renderTable(headers, rows, options) + '\n');
 }
 
 function printJson(data) {
-  process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+  writeStdout(JSON.stringify(data, null, 2) + '\n');
 }
 
 function printTitle(text) {
-  process.stdout.write(bold(text) + '\n');
+  writeStdout(bold(text) + '\n');
 }
 
 function printKeyValues(pairs) {
   const width = pairs.reduce(function (max, pair) { return Math.max(max, displayWidth(pair[0])); }, 0);
   for (let i = 0; i < pairs.length; i++) {
-    process.stdout.write(dim(pad(pairs[i][0], width)) + '  ' + pairs[i][1] + '\n');
+    writeStdout(dim(pad(pairs[i][0], width)) + '  ' + pairs[i][1] + '\n');
   }
 }
 
 function printSection(text) {
-  process.stdout.write('\n' + bold(text) + '\n');
+  writeStdout('\n' + bold(text) + '\n');
 }
 
 function printWarning(text) {
-  process.stderr.write(yellow('警告：' + text) + '\n');
+  writeStderr(yellow('警告：' + text) + '\n');
 }
 
 function printWarnings(messages) {
@@ -128,15 +155,15 @@ function printWarnings(messages) {
 }
 
 function printStatus(text) {
-  process.stderr.write(dim(text) + '\n');
+  writeStderr(dim(text) + '\n');
 }
 
 function printError(text) {
-  process.stderr.write(red('错误：' + text) + '\n');
+  writeStderr(red('错误：' + text) + '\n');
 }
 
 function printSuccess(text) {
-  process.stderr.write(green(text) + '\n');
+  writeStderr(green(text) + '\n');
 }
 
 // null/undefined/'' 显示为 '-'，0 等其他值原样转成字符串。
@@ -153,6 +180,7 @@ function signedMoney(value) {
 }
 
 module.exports = {
+  runWithOutput,
   setColor,
   isColorEnabled,
   bold,

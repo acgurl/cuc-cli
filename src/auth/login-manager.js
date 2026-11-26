@@ -21,19 +21,23 @@ const {
   currentProfile: defaultCurrentProfile,
   runWithProfile: defaultRunWithProfile,
   loadConfig: defaultLoadConfig,
+  loadSession: defaultLoadSession,
   saveSession: defaultSaveSession,
   clearSession: defaultClearSession,
+  loadOpacCookies: defaultLoadOpacCookies,
   clearOpacCookies: defaultClearOpacCookies,
   loadMailSession: defaultLoadMailSession,
   saveMailSession: defaultSaveMailSession,
   clearMailSession: defaultClearMailSession,
+  loadInetSession: defaultLoadInetSession,
   clearInetSession: defaultClearInetSession
 } = require('../store');
 const { renderQrTerminal: defaultRenderQrTerminal } = require('../qrcode');
 
 const DEFAULT_TASK_TIMEOUT_MS = 5 * 60 * 1000;
 const DEFAULT_RETENTION_MS = 5 * 60 * 1000;
-const DEFAULT_MAX_TASKS = 5;
+const DEFAULT_MAX_TASKS_PER_PROFILE = 2;
+const DEFAULT_GLOBAL_MAX_TASKS = 100;
 const DEFAULT_WAIT_MS = 25 * 1000;
 const MIN_WAIT_MS = 1000;
 const MAX_WAIT_MS = 55 * 1000;
@@ -77,10 +81,12 @@ function createLoginManager(options) {
   const runWithProfile = opts.runWithProfile || defaultRunWithProfile;
   const loginWithWechat = opts.loginWithWechat || defaultLoginWithWechat;
   const prepareLoginSession = opts.prepareLoginSession || defaultPrepareLoginSession;
+  const loadSession = opts.loadSession || defaultLoadSession;
   const saveSession = opts.saveSession || defaultSaveSession;
   const clearSession = opts.clearSession || defaultClearSession;
   const loadConfig = opts.loadConfig || defaultLoadConfig;
   const renderQrTerminal = opts.renderQrTerminal || defaultRenderQrTerminal;
+  const loadOpacCookies = opts.loadOpacCookies || defaultLoadOpacCookies;
   const refreshOpacCookies = opts.refreshOpacCookies || defaultRefreshOpacCookies;
   const clearOpacCookies = opts.clearOpacCookies || defaultClearOpacCookies;
   const requireSession = opts.requireSession || defaultRequireSession;
@@ -93,15 +99,23 @@ function createLoginManager(options) {
   const startInetLoginSession = opts.startInetLoginSession || defaultStartInetLoginSession;
   const submitInetCredentials = opts.submitInetCredentials || defaultSubmitInetCredentials;
   const submitInetSms = opts.submitInetSms || defaultSubmitInetSms;
+  const loadInetSession = opts.loadInetSession || defaultLoadInetSession;
   const clearInetSession = opts.clearInetSession || defaultClearInetSession;
   const privacy = opts.privacy || defaultPrivacy;
   const taskTimeoutMs = Number(opts.taskTimeoutMs) || DEFAULT_TASK_TIMEOUT_MS;
   const retentionMs = opts.retentionMs === undefined ? DEFAULT_RETENTION_MS : Number(opts.retentionMs);
-  const maxTasks = Number(opts.maxTasks) || DEFAULT_MAX_TASKS;
+  const maxTasksPerProfile = Number(opts.maxTasksPerProfile || opts.maxTasks) || DEFAULT_MAX_TASKS_PER_PROFILE;
+  const maxGlobalTasks = Number(opts.maxGlobalTasks) || DEFAULT_GLOBAL_MAX_TASKS;
 
   const tasks = new Map();
   const mailTasks = new Map();
   const netTasks = new Map();
+
+  function tooManyTasksError() {
+    const error = new CUCError(CODES.UPSTREAM_ERROR, '当前登录任务过多，请稍后重试');
+    error.status = 429;
+    return error;
+  }
 
   function cleanupExpiringMap(map) {
     const now = Date.now();
@@ -112,11 +126,18 @@ function createLoginManager(options) {
     });
   }
 
-  function enforceMapLimit(map) {
-    while (map.size >= maxTasks) {
-      const oldestKey = map.keys().next().value;
+  function enforceMapLimit(map, profile) {
+    const sameProfileKeys = [];
+    map.forEach(function (entry, id) {
+      if (entry.profile === profile) sameProfileKeys.push(id);
+    });
+    while (sameProfileKeys.length >= maxTasksPerProfile) {
+      const oldestKey = sameProfileKeys.shift();
       if (oldestKey === undefined) break;
       map.delete(oldestKey);
+    }
+    if (map.size >= maxGlobalTasks) {
+      throw tooManyTasksError();
     }
   }
 
@@ -171,22 +192,30 @@ function createLoginManager(options) {
     return serializeTask(task, { includeQrBase64: false });
   }
 
-  function enforceMaxActiveTasks() {
-    const active = [];
+  function enforceMaxActiveTasks(profile) {
+    const activeForProfile = [];
+    let totalActive = 0;
     tasks.forEach(function (task) {
-      if (!TERMINAL_STATUSES.has(task.status)) active.push(task);
+      if (!TERMINAL_STATUSES.has(task.status)) {
+        totalActive++;
+        if (task.profile === profile) activeForProfile.push(task);
+      }
     });
-    while (active.length >= maxTasks) {
-      const oldest = active.shift();
+    while (activeForProfile.length >= maxTasksPerProfile) {
+      const oldest = activeForProfile.shift();
       cancelTask(oldest.taskId);
+      totalActive--;
+    }
+    if (totalActive >= maxGlobalTasks) {
+      throw tooManyTasksError();
     }
   }
 
   function startWechatLogin() {
     cleanupTasks();
-    enforceMaxActiveTasks();
-
     const profile = currentProfile();
+    enforceMaxActiveTasks(profile);
+
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const task = {
@@ -440,7 +469,7 @@ function createLoginManager(options) {
     }
 
     const smsRes = await sendMailSmsCode(step.jar, step.challenge);
-    enforceMapLimit(mailTasks);
+    enforceMapLimit(mailTasks, profile);
     const taskId = crypto.randomBytes(16).toString('hex');
     const expiresAtMs = Date.now() + taskTimeoutMs;
     const expiresAt = new Date(expiresAtMs).toISOString();
@@ -501,9 +530,8 @@ function createLoginManager(options) {
 
   async function startNetLogin() {
     cleanupExpiringMap(netTasks);
-    enforceMapLimit(netTasks);
-
     const profile = currentProfile();
+    enforceMapLimit(netTasks, profile);
     const session = await startInetLoginSession();
     const taskId = crypto.randomBytes(16).toString('hex');
     const expiresAtMs = Date.now() + taskTimeoutMs;
@@ -632,6 +660,52 @@ function createLoginManager(options) {
     };
   }
 
+  function safeProbeSite(fn) {
+    try {
+      return { data: fn(), corrupted: false };
+    } catch (error) {
+      return { data: null, corrupted: true };
+    }
+  }
+
+  function getAuthStatus() {
+    const profile = currentProfile();
+    const ssoProbe = safeProbeSite(loadSession);
+    const mailProbe = safeProbeSite(loadMailSession);
+    const inetProbe = safeProbeSite(loadInetSession);
+    const opacProbe = safeProbeSite(loadOpacCookies);
+    const sso = ssoProbe.data;
+    const mail = mailProbe.data;
+    const inet = inetProbe.data;
+    const opac = opacProbe.data;
+    const result = {
+      profile: profile,
+      sso: {
+        loggedIn: Boolean(sso),
+        source: sso ? sso.source : null,
+        updatedAt: sso ? sso.updatedAt : null
+      },
+      mail: {
+        loggedIn: Boolean(mail),
+        email: mail ? mail.email : null,
+        updatedAt: mail ? mail.updatedAt : null
+      },
+      net: {
+        loggedIn: Boolean(inet),
+        username: inet ? inet.username : null,
+        updatedAt: inet ? inet.updatedAt : null
+      },
+      opac: {
+        loggedIn: Boolean(opac),
+        updatedAt: opac ? opac.updatedAt : null
+      }
+    };
+    if (ssoProbe.corrupted || mailProbe.corrupted || inetProbe.corrupted || opacProbe.corrupted) {
+      result.corrupted = true;
+    }
+    return result;
+  }
+
   function dispose() {
     tasks.forEach(function (task) {
       if (!TERMINAL_STATUSES.has(task.status)) {
@@ -647,6 +721,7 @@ function createLoginManager(options) {
   }
 
   return {
+    getAuthStatus,
     startWechatLogin,
     getTask,
     waitForTask,

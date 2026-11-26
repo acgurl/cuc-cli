@@ -357,26 +357,29 @@ const TOOLS = [
 
 const TOOL_MAP = new Map(TOOLS.map(function (tool) { return [tool.name, tool]; }));
 
-function buildSchema(tool) {
+function buildSchema(tool, options) {
+  const multiTenant = Boolean(options && options.multiTenant);
   if (tool.raw) {
+    const rawProps = {
+      path: { type: 'string', description: '接口路径，例如 /tt/today' },
+      query: {
+        type: 'object',
+        description: '查询参数，键名使用 CLI 选项名，例如 {"date":"2026-10-24"}',
+        additionalProperties: { type: ['string', 'number', 'boolean'] }
+      }
+    };
+    if (!multiTenant) rawProps.profile = PARAMS.profile;
     return {
       type: 'object',
-      properties: {
-        path: { type: 'string', description: '接口路径，例如 /tt/today' },
-        query: {
-          type: 'object',
-          description: '查询参数，键名使用 CLI 选项名，例如 {"date":"2026-10-24"}',
-          additionalProperties: { type: ['string', 'number', 'boolean'] }
-        },
-        profile: PARAMS.profile
-      },
+      properties: rawProps,
       required: ['path'],
       additionalProperties: false
     };
   }
 
   if (!tool.actions) {
-    return { type: 'object', properties: { profile: PARAMS.profile }, additionalProperties: false };
+    const props = multiTenant ? {} : { profile: PARAMS.profile };
+    return { type: 'object', properties: props, additionalProperties: false };
   }
 
   const properties = {
@@ -394,19 +397,22 @@ function buildSchema(tool) {
       properties[argName] = property;
     });
   });
-  if (!tool.profileManage) {
+  if (!tool.profileManage && !multiTenant) {
     properties.profile = PARAMS.profile;
   }
 
   return { type: 'object', properties: properties, required: ['action'], additionalProperties: false };
 }
 
-function listTools() {
-  return TOOLS.map(function (tool) {
+function listTools(options) {
+  const multiTenant = Boolean(options && options.multiTenant);
+  return TOOLS.filter(function (tool) {
+    return !multiTenant || (!tool.profileManage && !tool.raw && !tool.auth);
+  }).map(function (tool) {
     return {
       name: tool.name,
       description: tool.description,
-      inputSchema: buildSchema(tool)
+      inputSchema: buildSchema(tool, options)
     };
   });
 }
@@ -558,14 +564,22 @@ function buildAuthRequest(action, query, rawInput) {
   return { method: 'GET', path: '/auth/login/wechat/' + taskId, query: pollQuery };
 }
 
-function buildRequest(name, args) {
+function buildRequest(name, args, options) {
+  const multiTenant = Boolean(options && options.multiTenant);
   const tool = TOOL_MAP.get(name);
   if (!tool) throw invalidArg('未知工具：' + name);
+  if (multiTenant && (tool.profileManage || tool.raw || tool.auth)) {
+    throw invalidArg('多租户模式下禁用工具：' + name);
+  }
 
   let input;
   if (args === undefined || args === null) input = {};
   else if (typeof args !== 'object' || Array.isArray(args)) throw invalidArg('arguments 必须是对象');
   else input = args;
+
+  if (multiTenant && input.profile !== undefined && input.profile !== null && input.profile !== '') {
+    throw invalidArg('多租户模式下不允许通过工具参数指定 profile');
+  }
 
   if (tool.raw) return buildRawRequest(input);
 

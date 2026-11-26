@@ -370,3 +370,64 @@ test('LoginManager：多用户并发扫码各自保存到对应配置目录且�
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('LoginManager：单用户并发淘汰不跨用户取消，达到全局上限返回 429', async function () {
+  const blockers = [];
+  const manager = createLoginManager({
+    maxTasksPerProfile: 1,
+    maxGlobalTasks: 2,
+    renderQrTerminal: function () { return 'qr'; },
+    loginWithWechat: async function (opts) {
+      const d = defer();
+      blockers.push(d);
+      opts.signal.addEventListener('abort', function () {
+        d.reject(new CUCError(CODES.CANCELLED, '已取消微信扫码登录'));
+      }, { once: true });
+      await opts.onQrCode({
+        confirmUrl: 'https://open.weixin.qq.com/connect/confirm?uuid=' + blockers.length,
+        imageBuffer: Buffer.from('qr'),
+        imageMimeType: 'image/jpeg',
+        refreshed: false
+      });
+      return d.promise;
+    }
+  });
+
+  const store = require('../src/store');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cuc-cli-lm-limit-'));
+  const previous = process.env.CUC_CLI_HOME;
+  process.env.CUC_CLI_HOME = home;
+  try {
+    store.createProfile('alice');
+    store.createProfile('bob');
+    store.createProfile('carol');
+
+    const tAlice1 = await store.runWithProfile('alice', function () { return manager.startWechatLogin(); });
+    const tBob1 = await store.runWithProfile('bob', function () { return manager.startWechatLogin(); });
+    assert.equal(manager.getTask(tAlice1.taskId).status, 'pending');
+    assert.equal(manager.getTask(tBob1.taskId).status, 'pending');
+
+    // carol 触发全局上限 2，应拒绝而不取消 alice/bob
+    assert.throws(function () {
+      store.runWithProfile('carol', function () { return manager.startWechatLogin(); });
+    }, function (error) {
+      return error.status === 429;
+    });
+    assert.equal(manager.getTask(tAlice1.taskId).status, 'pending');
+    assert.equal(manager.getTask(tBob1.taskId).status, 'pending');
+
+    // alice 再开新任务只淘汰 alice 自己的 tAlice1，不影响 bob
+    const tAlice2 = await store.runWithProfile('alice', function () { return manager.startWechatLogin(); });
+    assert.equal(manager.getTask(tAlice1.taskId).status, 'cancelled');
+    assert.equal(manager.getTask(tBob1.taskId).status, 'pending');
+    assert.equal(manager.getTask(tAlice2.taskId).status, 'pending');
+    manager.dispose();
+  } finally {
+    if (previous === undefined) delete process.env.CUC_CLI_HOME;
+    else process.env.CUC_CLI_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

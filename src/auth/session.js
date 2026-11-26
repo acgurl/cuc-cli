@@ -4,7 +4,7 @@ const { HttpClient, isLoginHtml } = require('../http');
 const { authRequired } = require('../errors');
 const { isSsoUrl } = require('../util');
 const { CookieJar } = require('../cookies');
-const { loadSession, saveSession } = require('../store');
+const { loadSession, saveSession, withProfileLock } = require('../store');
 const { PCARD_LOGIN } = require('./cas');
 const { ssoAlive } = require('./refresh');
 const { TimetableClient } = require('../timetable');
@@ -116,4 +116,8 @@ function persistRefreshed(session, jar, tokens) {
   return true;
 }
 
-module.exports = { requireSession, inspectSession, persistRefreshed, jarSignature };
+function withSessionRefreshLock(fn) {
+  return withProfileLock('session', fn);
+}
+
+module.exports = { requireSession, inspectSession, persistRefreshed, jarSignature, withSessionRefreshLock };

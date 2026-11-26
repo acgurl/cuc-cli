@@ -9,7 +9,7 @@ const { loginWithWechat } = require('../auth/wechat');
 const { loginWithBrowser } = require('../auth/browser');
 const { renderQrTerminal } = require('../qrcode');
 const { refreshOpacCookies, opacAutoAuthEnabled } = require('../opac-auth');
-const { inspectSession, persistRefreshed } = require('../auth/session');
+const { inspectSession, persistRefreshed, withSessionRefreshLock } = require('../auth/session');
 const { TimetableClient } = require('../timetable');
 const { MessageClient } = require('../message');
 const { LmsClient } = require('../lms');
@@ -301,17 +301,34 @@ async function handleStatus(flags) {
   }
 
   Out.printStatus('正在检查会话…');
-  const result = await inspectSession(session);
-  const refreshed = persistRefreshed(session, result.jar, result.tokens);
+  const checked = await withSessionRefreshLock(async function () {
+    const latest = loadSession();
+    if (!latest) return null;
+    const result = await inspectSession(latest);
+    const refreshed = persistRefreshed(latest, result.jar, result.tokens);
+    return { session: latest, result: result, refreshed: refreshed };
+  });
+  if (!checked) {
+    if (flags.json) {
+      Out.printJson({ loggedIn: false, profileName: profileName });
+    } else {
+      Out.printTitle('未登录（配置：' + profileName + '）');
+      Out.printStatus('运行 cuc login（微信扫码）、cuc login --web（网页）或 cuc login --password（密码）');
+    }
+    return;
+  }
+  const result = checked.result;
+  const refreshed = checked.refreshed;
+  const latestSession = checked.session;
   const profile = await sessionProfile(result);
 
   if (flags.json) {
-    Out.printJson(statusPayload(session, result, profile, profileName));
+    Out.printJson(statusPayload(latestSession, result, profile, profileName));
     return;
   }
 
   Out.printTitle(sessionTitle(result));
-  printSession(result, session, profile, profileName);
+  printSession(result, latestSession, profile, profileName);
   if (refreshed) Out.printStatus('已刷新并保存会话');
   if (!result.sso) {
     Out.printStatus('运行 cuc login 或 cuc login --web 重新登录');

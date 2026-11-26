@@ -743,3 +743,132 @@ test('多用户配置：cuc_profile 映射、工具 profile 参数、CUC_PROFILE
     ]);
   });
 });
+
+test('多租户强隔离：隐藏 cuc_auth/cuc_profile/cuc_request、移除 schema profile、拒绝覆盖并按 sessionId 隔离 inflight', async function () {
+  const tools = listTools({ multiTenant: true });
+  const names = tools.map(function (tool) { return tool.name; });
+  assert.strictEqual(names.includes('cuc_auth'), false);
+  assert.strictEqual(names.includes('cuc_profile'), false);
+  assert.strictEqual(names.includes('cuc_request'), false);
+  assert.strictEqual(tools.length, 17);
+  tools.forEach(function (tool) {
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(tool.inputSchema.properties, 'profile'), false);
+  });
+
+  assert.throws(function () { buildRequest('cuc_auth', { action: 'login' }, { multiTenant: true }); }, /禁用工具/);
+  assert.throws(function () { buildRequest('cuc_profile', { action: 'list' }, { multiTenant: true }); }, /禁用工具/);
+  assert.throws(function () { buildRequest('cuc_request', { path: '/status' }, { multiTenant: true }); }, /禁用工具/);
+  assert.throws(function () { buildRequest('cuc_status', { profile: 'bob' }, { multiTenant: true }); }, /不允许/);
+
+  const calls = [];
+  const handle = createMcp({
+    multiTenant: true,
+    request: async function (path, query, opts) {
+      calls.push({ path: path, query: query, profile: opts.profile });
+      return { ok: true };
+    }
+  });
+
+  const listRes = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  assert.strictEqual(listRes.result.tools.length, 17);
+
+  const authBlocked = await handle({
+    jsonrpc: '2.0',
+    id: 10,
+    method: 'tools/call',
+    params: { name: 'cuc_auth', arguments: { action: 'login' } }
+  }, { profile: 'alice', sessionId: 's1' });
+  assert.strictEqual(authBlocked.error.code, -32602);
+
+  const missingProfile = await handle({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'cuc_status', arguments: {} }
+  });
+  assert.strictEqual(missingProfile.error.code, -32602);
+
+  const spoofProfile = await handle({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'cuc_timetable', arguments: { action: 'today', profile: 'bob' } }
+  }, { profile: 'alice', sessionId: 's1' });
+  assert.strictEqual(spoofProfile.error.code, -32602);
+
+  const okRes = await handle({
+    jsonrpc: '2.0',
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'cuc_timetable', arguments: { action: 'today' } }
+  }, { profile: 'alice', sessionId: 's1' });
+  assert.strictEqual(okRes.result.isError, undefined);
+  assert.deepStrictEqual(calls, [{ path: '/tt/today', query: {}, profile: 'alice' }]);
+
+  // 并发不同 sessionId 使用相同 JSON-RPC id: 1，取消 s1 不应误杀 s2
+  const aborted = [];
+  const concurrentHandle = createMcp({
+    multiTenant: true,
+    request: function (path, query, options) {
+      return new Promise(function (resolve, reject) {
+        if (options.profile === 'bob') {
+          setTimeout(function () { resolve({ user: 'bob' }); }, 40);
+          return;
+        }
+        options.signal.addEventListener('abort', function () {
+          aborted.push(options.profile);
+          const error = new Error('aborted');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      });
+    }
+  });
+
+  const p1 = concurrentHandle(
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'cuc_status', arguments: {} } },
+    { profile: 'alice', sessionId: 's1' }
+  );
+  const p2 = concurrentHandle(
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'cuc_status', arguments: {} } },
+    { profile: 'bob', sessionId: 's2' }
+  );
+  await new Promise(function (resolve) { setTimeout(resolve, 10); });
+  await concurrentHandle(
+    { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } },
+    { profile: 'alice', sessionId: 's1' }
+  );
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.strictEqual(r1.error.code, -32800);
+  assert.deepStrictEqual(JSON.parse(r2.result.content[0].text), { user: 'bob' });
+  assert.deepStrictEqual(aborted, ['alice']);
+});
+
+test('多租户模式：initialize 指引与 401 错误提示网页端登录卡片', async function () {
+  const handle = createMcp({
+    multiTenant: true,
+    request: async function () {
+      const error = new Error('未登录或登录已过期');
+      error.status = 401;
+      throw error;
+    }
+  });
+
+  const initRes = await handle({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-06-18' }
+  });
+  assert.match(initRes.result.instructions, /登录卡片/);
+
+  const callRes = await handle({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'cuc_timetable', arguments: { action: 'today' } }
+  }, { profile: 'alice', sessionId: 's1' });
+  assert.strictEqual(callRes.result.isError, true);
+  assert.match(callRes.result.content[0].text, /HTTP 401/);
+  assert.match(callRes.result.content[0].text, /登录卡片/);
+});

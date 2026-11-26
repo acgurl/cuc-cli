@@ -1,14 +1,22 @@
 'use strict';
 
+const { AsyncLocalStorage } = require('node:async_hooks');
+
 // 默认脱敏；只有 CLI 在本地 TTY 显式开启时才输出原文。
 let raw = false;
+const privacyStorage = new AsyncLocalStorage();
 
 function setRaw(enabled) {
   raw = !!enabled;
 }
 
+function runWithPrivacy(enabled, fn) {
+  return privacyStorage.run(Boolean(enabled), fn);
+}
+
 function isRaw() {
-  return raw;
+  const scoped = privacyStorage.getStore();
+  return scoped !== undefined ? scoped : raw;
 }
 
 function textOrNull(value) {
@@ -102,7 +110,7 @@ function maskAccount(value) {
 }
 
 function display(value, masker) {
-  return raw ? textOrNull(value) : masker(value);
+  return isRaw() ? textOrNull(value) : masker(value);
 }
 
 function displayName(value) {
@@ -143,6 +151,7 @@ function displayAccount(value) {
 
 module.exports = {
   setRaw,
+  runWithPrivacy,
   isRaw,
   maskName,
   maskStudentId,

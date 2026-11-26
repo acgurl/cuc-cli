@@ -7,6 +7,7 @@ class SessionStore {
     const opts = options || {};
     this.sessions = new Map();
     this.ttlMs = opts.ttlMs || 30 * 60 * 1000;
+    this.maxSessions = opts.maxSessions || 1000;
     const self = this;
     this.sweeper = setInterval(function () { self.sweep(); }, opts.sweepMs || 60000);
     if (typeof this.sweeper.unref === 'function') this.sweeper.unref();
@@ -30,6 +31,19 @@ class SessionStore {
   }
 
   add(session) {
+    if (this.sessions.size >= this.maxSessions) {
+      this.sweep();
+    }
+    while (this.sessions.size >= this.maxSessions) {
+      let oldest = null;
+      for (const candidate of this.sessions.values()) {
+        if (candidate.kind === 'sse') continue;
+        if (!oldest || candidate.lastSeen < oldest.lastSeen) oldest = candidate;
+      }
+      if (!oldest) oldest = this.sessions.values().next().value;
+      if (!oldest) break;
+      this.close(oldest);
+    }
     this.sessions.set(session.id, session);
     return session;
   }

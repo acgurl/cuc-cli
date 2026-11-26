@@ -96,6 +96,8 @@ async function withMcpServer(options, run) {
     origins: opts.origins || [],
     heartbeatMs: opts.heartbeatMs || 50,
     sessionTtlMs: 60000,
+    maxSessions: opts.maxSessions,
+    multiTenant: Boolean(opts.multiTenant),
     log: false
   });
 
@@ -578,4 +580,76 @@ test('多用户配置：Streamable HTTP 与旧版 SSE 支持 X-CUC-Profile 与 ?
       { path: '/status', query: {}, profile: 'dave' }
     ]);
   });
+});
+
+test('HTTP 多租户强隔离：忽略 ?profile=、禁止同会话跨用户切换并限制 maxSessions', async function () {
+  const seen = [];
+  const multiHandle = createMcp({
+    multiTenant: true,
+    request: async function (path, query, options) {
+      seen.push({ path: path, query: query, profile: options.profile || null });
+      return { ok: true };
+    }
+  });
+
+  await withMcpServer({ handle: multiHandle, multiTenant: true, maxSessions: 2 }, async function (base, server) {
+    // 1. ?profile=alice 应被忽略，缺少 X-CUC-Profile 时 tools/call 报错
+    const initNoHeader = await fetch(base + '/mcp?profile=alice', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json' }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
+    });
+    assert.strictEqual(initNoHeader.status, 200);
+    const sidNoHeader = initNoHeader.headers.get('mcp-session-id');
+
+    const callMissing = await fetch(base + '/mcp?profile=alice', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'Mcp-Session-Id': sidNoHeader }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'cuc_status', arguments: {} } })
+    });
+    assert.strictEqual((await callMissing.json()).error.code, -32602);
+
+    // 2. initialize 绑定 X-CUC-Profile: alice，后续同会话切换为 bob 返回 403
+    const initAlice = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'X-CUC-Profile': 'alice' }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
+    });
+    const sidAlice = initAlice.headers.get('mcp-session-id');
+
+    const crossSwitch = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'Mcp-Session-Id': sidAlice, 'X-CUC-Profile': 'bob' }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'cuc_status', arguments: {} } })
+    });
+    assert.strictEqual(crossSwitch.status, 403);
+
+    const okAlice = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'Mcp-Session-Id': sidAlice }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'cuc_status', arguments: {} } })
+    });
+    assert.strictEqual(okAlice.status, 200);
+
+    const authBlocked = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'Mcp-Session-Id': sidAlice }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'cuc_auth', arguments: { action: 'login' } } })
+    });
+    assert.strictEqual(authBlocked.status, 200);
+    assert.strictEqual((await authBlocked.json()).error.code, -32602);
+
+    // 3. 第 3 个 initialize 触发 maxSessions=2 淘汰最老会话
+    const initBob = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'X-CUC-Profile': 'bob' }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
+    });
+    assert.strictEqual(initBob.status, 200);
+
+    const healthRes = await fetch(base + '/health');
+    assert.strictEqual((await healthRes.json()).sessions, 2);
+  });
+
+  assert.deepStrictEqual(seen, [{ path: '/status', query: {}, profile: 'alice' }]);
 });

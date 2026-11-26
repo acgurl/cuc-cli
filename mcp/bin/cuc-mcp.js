@@ -12,10 +12,11 @@ const USAGE = [
   '  --host <地址>        HTTP 监听地址，默认 127.0.0.1',
   '  --port <端口>        HTTP 监听端口，默认 8788',
   '  --profile <名称>     默认使用的用户配置名（覆盖当前激活配置）',
+  '  --multi-tenant       启用多租户强隔离模式（禁用 cuc_auth / cuc_profile / cuc_request 与 profile 参数）',
   '  -v, --version        显示版本',
   '  -h, --help           显示帮助',
   '',
-  'HTTP 环境变量：CUC_MCP_KEY、CUC_MCP_ORIGINS、CUC_MCP_HEARTBEAT_MS',
+  'HTTP 环境变量：CUC_MCP_KEY、CUC_MCP_ORIGINS、CUC_MCP_HEARTBEAT_MS、CUC_MCP_MULTI_TENANT、CUC_MCP_MAX_SESSIONS',
   '公共环境变量：CUC_SERVER_URL、CUC_SERVER_KEY、CUC_MCP_TIMEOUT_MS、CUC_PROFILE'
 ].join('\n') + '\n';
 
@@ -24,7 +25,7 @@ function parseArgs(argv) {
   if (['stdio', 'http', 'sse', 'streamable', 'streamable-http'].indexOf(envMode) === -1) {
     throw new Error('CUC_MCP_TRANSPORT 只支持 stdio 或 http');
   }
-  const options = { mode: envMode === 'stdio' ? 'stdio' : 'http', host: undefined, port: undefined, profile: undefined };
+  const options = { mode: envMode === 'stdio' ? 'stdio' : 'http', host: undefined, port: undefined, profile: undefined, multiTenant: undefined };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -32,6 +33,8 @@ function parseArgs(argv) {
       options.mode = 'http';
     } else if (arg === '--stdio') {
       options.mode = 'stdio';
+    } else if (arg === '--multi-tenant') {
+      options.multiTenant = true;
     } else if (arg === '--host' || arg === '--port' || arg === '--profile') {
       const value = argv[i + 1];
       if (value === undefined || value.charAt(0) === '-') throw new Error('选项 ' + arg + ' 缺少值');
@@ -67,7 +70,7 @@ function main() {
     return;
   }
   if (options.mode === 'http') {
-    startHttp(process.env, { host: options.host, port: options.port, profile: options.profile });
+    startHttp(process.env, { host: options.host, port: options.port, profile: options.profile, multiTenant: options.multiTenant });
     return;
   }
   start(process.env, { profile: options.profile });

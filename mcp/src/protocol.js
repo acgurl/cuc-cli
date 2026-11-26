@@ -43,7 +43,7 @@ function createMessageHandler(options) {
     try {
       let result;
       if (message.method.indexOf('notifications/') === 0) {
-        if (typeof onNotification === 'function') await onNotification(message);
+        if (typeof onNotification === 'function') await onNotification(message, ctx);
         return null;
       }
 
@@ -70,6 +70,7 @@ function createMessageHandler(options) {
           const meta = params._meta && typeof params._meta === 'object' ? params._meta : {};
           result = await callTool(params.name, params.arguments || {}, {
             id: id,
+            sessionId: ctx.sessionId,
             signal: ctx.signal,
             emit: ctx.emit,
             progressToken: meta.progressToken,

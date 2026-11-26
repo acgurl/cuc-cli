@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   DEFAULT_PROFILE,
-  rootDir, profileDir, profileExists, getActiveProfile, currentProfile, runWithProfile,
+  rootDir, profileDir, profileExists, getActiveProfile, currentProfile, runWithProfile, withProfileLock,
   createProfile, setActiveProfile, deleteProfile, renameProfile, listProfiles,
   loadConfig, saveConfig, loadSession, saveSession, configPath, sessionPath,
   opacPath, loadOpacCookies, saveOpacCookies, clearOpacCookies,
@@ -263,6 +263,89 @@ test('多用户配置：并发异步隔离与参数校验', async function () {
         assert.throws(function () { deleteProfile('default'); }, /不能删除/);
         assert.throws(function () { renameProfile('default', 'x'); }, /不能重命名/);
         assert.throws(function () { setActiveProfile('missing'); }, /配置不存在/);
+        resolve();
+      }).catch(reject);
+    });
+  });
+});
+
+test('存储加密：CUC_STORE_KEY 开启 AES-256-GCM 静态加密，兼容明文迁移与错误密钥报错', function () {
+  withHome(function () {
+    const jar = new CookieJar();
+    jar.add({ name: 'CASTGC', value: 'TGT-SECRET', domain: 'sso.cuc.edu.cn', hostOnly: true, path: '/', expires: null });
+
+    // 先保存明文，再开启密钥应能兼容读取
+    saveSession(jar, { source: 'wechat', username: '209999999999' });
+    process.env.CUC_STORE_KEY = 'secret-store-key';
+    try {
+      const migrated = loadSession();
+      assert.equal(migrated.jar.cookies[0].value, 'TGT-SECRET');
+
+      // 开启密钥后保存应加密落盘
+      saveSession(jar, { source: 'wechat', username: '209999999999' });
+      saveMailSession(jar, { source: 'sso', email: '209999999999@mails.cuc.edu.cn', origin: 'https://mail.qiye.163.com', sid: 'sid-enc' });
+      saveInetSession(jar, { source: 'web', username: '209999999999' });
+      saveOpacCookies(jar);
+
+      const raw = JSON.parse(fs.readFileSync(sessionPath(), 'utf8'));
+      assert.equal(raw.__encrypted, 1);
+      assert.equal(raw.alg, 'aes-256-gcm');
+      assert.equal(JSON.stringify(raw).includes('TGT-SECRET'), false);
+
+      assert.equal(loadSession().jar.cookies[0].value, 'TGT-SECRET');
+      assert.equal(loadMailSession().sid, 'sid-enc');
+      assert.equal(loadInetSession().jar.cookies[0].value, 'TGT-SECRET');
+      assert.equal(loadOpacCookies().jar.cookies[0].value, 'TGT-SECRET');
+
+      process.env.CUC_STORE_KEY = 'wrong-key';
+      assert.throws(loadSession, /CUC_STORE_KEY/);
+      assert.throws(loadMailSession, /CUC_STORE_KEY/);
+      assert.throws(loadInetSession, /CUC_STORE_KEY/);
+      assert.throws(loadOpacCookies, /CUC_STORE_KEY/);
+
+      delete process.env.CUC_STORE_KEY;
+      assert.throws(loadSession, /CUC_STORE_KEY/);
+    } finally {
+      delete process.env.CUC_STORE_KEY;
+    }
+  });
+});
+
+test('withProfileLock 按 profile 串行化同用户刷新并允许跨用户并发', async function () {
+  await new Promise(function (resolve, reject) {
+    withHome(function () {
+      const events = [];
+      Promise.all([
+        runWithProfile('alice', function () {
+          return withProfileLock('session', async function () {
+            events.push('alice-1-start');
+            await new Promise(function (r) { setTimeout(r, 30); });
+            events.push('alice-1-end');
+            return 'a1';
+          });
+        }),
+        runWithProfile('alice', function () {
+          return withProfileLock('session', async function () {
+            events.push('alice-2-start');
+            await new Promise(function (r) { setTimeout(r, 5); });
+            events.push('alice-2-end');
+            return 'a2';
+          });
+        }),
+        runWithProfile('bob', function () {
+          return withProfileLock('session', async function () {
+            events.push('bob-1-start');
+            await new Promise(function (r) { setTimeout(r, 10); });
+            events.push('bob-1-end');
+            return 'b1';
+          });
+        })
+      ]).then(function (results) {
+        assert.deepEqual(results, ['a1', 'a2', 'b1']);
+        // alice-2 必须在 alice-1 结束之后才开始
+        assert.ok(events.indexOf('alice-1-end') < events.indexOf('alice-2-start'));
+        // bob-1 不被 alice 阻塞，应在 alice-1 结束前完成或同时开始
+        assert.ok(events.indexOf('bob-1-start') < events.indexOf('alice-1-end'));
         resolve();
       }).catch(reject);
     });

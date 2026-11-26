@@ -5,7 +5,7 @@ const path = require('node:path');
 const { CUCError, CODES } = require('./errors');
 const { captureSiteCookies } = require('./auth/browser');
 const { OpacClient, SEARCH_URL, AUTH_MESSAGE } = require('./library-opac');
-const { homeDir, ensureHome, loadOpacCookies, saveOpacCookies } = require('./store');
+const { homeDir, ensureHome, loadOpacCookies, saveOpacCookies, withProfileLock } = require('./store');
 const { sleep } = require('./util');
 
 const LOCK_STALE_MS = 120000;
@@ -84,41 +84,43 @@ async function verifyOpacCookies(jar) {
 }
 
 async function refreshOpacCookies(options) {
-  const opts = options || {};
-  const capture = opts.capture || captureSiteCookies;
-  const verify = opts.verify || verifyOpacCookies;
-  const notify = opts.onStatus || function () {};
-  const startedAt = Date.now();
-  const deadline = startedAt + (opts.waitTimeoutMs || REFRESH_TIMEOUT_MS);
+  return withProfileLock('opac', async function () {
+    const opts = options || {};
+    const capture = opts.capture || captureSiteCookies;
+    const verify = opts.verify || verifyOpacCookies;
+    const notify = opts.onStatus || function () {};
+    const startedAt = Date.now();
+    const deadline = startedAt + (opts.waitTimeoutMs || REFRESH_TIMEOUT_MS);
 
-  while (Date.now() < deadline) {
-    const lock = await acquireLock(Math.min(5000, deadline - Date.now()));
-    if (lock) {
-      try {
-        const captured = await capture({
-          url: SEARCH_URL,
-          host: 'lib.cuc.edu.cn',
-          headless: opts.headless !== false,
-          keep: !!opts.keep,
-          cdpUrl: opts.cdpUrl,
-          waitForCookies: ['wengine_new_ticket', 'JSESSIONID'],
-          settleMs: opts.settleMs === undefined ? 1000 : opts.settleMs,
-          timeoutMs: opts.timeoutMs || 30000,
-          onStatus: notify
-        });
-        await verify(captured.jar);
-        const saved = saveOpacCookies(captured.jar);
-        return { jar: captured.jar, updatedAt: saved.updatedAt };
-      } finally {
-        releaseLock(lock);
+    while (Date.now() < deadline) {
+      const lock = await acquireLock(Math.min(5000, deadline - Date.now()));
+      if (lock) {
+        try {
+          const captured = await capture({
+            url: SEARCH_URL,
+            host: 'lib.cuc.edu.cn',
+            headless: opts.headless !== false,
+            keep: !!opts.keep,
+            cdpUrl: opts.cdpUrl,
+            waitForCookies: ['wengine_new_ticket', 'JSESSIONID'],
+            settleMs: opts.settleMs === undefined ? 1000 : opts.settleMs,
+            timeoutMs: opts.timeoutMs || 30000,
+            onStatus: notify
+          });
+          await verify(captured.jar);
+          const saved = saveOpacCookies(captured.jar);
+          return { jar: captured.jar, updatedAt: saved.updatedAt };
+        } finally {
+          releaseLock(lock);
+        }
       }
+
+      const fresh = await waitForFreshCookies(startedAt, Math.min(5000, deadline - Date.now()));
+      if (fresh) return fresh;
     }
 
-    const fresh = await waitForFreshCookies(startedAt, Math.min(5000, deadline - Date.now()));
-    if (fresh) return fresh;
-  }
-
-  throw new CUCError(CODES.TIMEOUT, '馆藏检索 Cookie 刷新超时，请稍后重试');
+    throw new CUCError(CODES.TIMEOUT, '馆藏检索 Cookie 刷新超时，请稍后重试');
+  });
 }
 
 async function withOpacAutoAuth(run, options) {

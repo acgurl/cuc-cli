@@ -15,7 +15,7 @@ const MCP_BIN = path.join(ROOT_DIR, 'mcp', 'bin', 'cuc-mcp.js');
 
 const MCP_USAGE = [
   '  cuc mcp [start] [-d|--background] [--lan] [--host HOST] [--port PORT]',
-  '          [--server-host HOST] [--server-port PORT] [--origins ORIGINS] [-p|--profile 名称]',
+  '          [--server-host HOST] [--server-port PORT] [--origins ORIGINS] [-p|--profile 名称] [--multi-tenant]',
   '                                 启动 cuc-server 与 cuc-mcp（默认前台运行，允许跨域 *）',
   '  cuc mcp stop                   停止后台运行的 MCP 服务',
   '  cuc mcp restart [选项]         重启后台 MCP 服务',
@@ -39,6 +39,7 @@ function mcpHelpText() {
     '  --lan                  允许局域网访问 MCP（等价于 --host 0.0.0.0）',
     '  --origins <来源>       设置 CUC_MCP_ORIGINS（默认 * 允许所有跨域；传 "" 禁用跨域）',
     '  -p, --profile <名称>   指定 cuc-mcp 默认使用的用户配置名（默认使用当前激活配置）',
+    '  --multi-tenant         启用多租户强隔离模式（强制校验 X-CUC-Profile，禁用 cuc_auth、cuc_profile 与 cuc_request）',
     '  --server-key <密钥>    自定义 cuc-server 密钥（默认自动随机生成）',
     '  --mcp-key <密钥>       自定义 MCP 密钥（默认自动随机生成）',
     '  --tail <行数>          logs 模式初始显示的历史日志行数（默认 50）',
@@ -219,6 +220,9 @@ function printFullConfig(info) {
   ];
   if (info.profile) {
     lines.push('默认配置       : ' + info.profile);
+  }
+  if (info.multiTenant) {
+    lines.push('多租户隔离     : 已启用 (CUC_MULTI_TENANT=1)');
   }
   if (info.logDir) {
     lines.push('日志目录       : ' + info.logDir);
@@ -549,6 +553,7 @@ async function handleStatus(flags) {
         alive: mcpAlive
       },
       origins: state.origins,
+      multiTenant: Boolean(state.multiTenant),
       health: health,
       startedAt: state.startedAt,
       logDir: state.logDir
@@ -562,6 +567,7 @@ async function handleStatus(flags) {
     'cuc-mcp        : http://' + state.mcpHost + ':' + state.mcpPort + ' [' + (mcpAlive ? '运行中' : '已退出') + ', PID: ' + state.mcpPid + ']',
     '健康检查       : ' + healthText,
     'CORS (Origins) : ' + (state.origins || '(未启用)'),
+    '多租户隔离     : ' + (state.multiTenant ? '已启用' : '未启用'),
     '启动时间       : ' + state.startedAt,
     '日志目录       : ' + state.logDir,
     '=================================================='
@@ -602,6 +608,7 @@ function handleConfig(flags) {
     mcpPid: state.mcpPid,
     modeLabel: '后台运行',
     profile: state.profile || null,
+    multiTenant: Boolean(state.multiTenant),
     logDir: state.logDir
   });
 }
@@ -630,6 +637,7 @@ async function handleStart(flags, forceBackground) {
   const origins = Object.prototype.hasOwnProperty.call(flags, 'origins') ? String(flags.origins) : '*';
   const serverKey = flags['server-key'] || process.env.CUC_SERVER_KEY || genKey();
   const mcpKey = flags['mcp-key'] || process.env.CUC_MCP_KEY || genKey();
+  const multiTenant = Boolean(flags['multi-tenant']) || /^(1|true|yes)$/i.test(String(process.env.CUC_MULTI_TENANT || '').trim());
   const mcpProfile = flags.profile !== undefined ? store.validateProfileName(flags.profile) : null;
 
   if (background) {
@@ -659,6 +667,11 @@ async function handleStart(flags, forceBackground) {
     CUC_MCP_KEY: mcpKey,
     CUC_MCP_ORIGINS: origins
   };
+  if (multiTenant) {
+    serverEnv.CUC_MULTI_TENANT = '1';
+    mcpEnv.CUC_MULTI_TENANT = '1';
+    mcpEnv.CUC_MCP_MULTI_TENANT = '1';
+  }
   if (mcpProfile) {
     mcpEnv.CUC_PROFILE = mcpProfile;
   }
@@ -706,6 +719,7 @@ async function handleStart(flags, forceBackground) {
         origins: origins,
         mcpKey: mcpKey,
         profile: mcpProfile,
+        multiTenant: multiTenant,
         startedAt: new Date().toISOString(),
         logDir: logDir,
         logFiles: { serverLog: serverLog, mcpLog: mcpLog }
@@ -723,6 +737,7 @@ async function handleStart(flags, forceBackground) {
         mcpPid: mcpChild.pid,
         modeLabel: '后台模式',
         profile: mcpProfile,
+        multiTenant: multiTenant,
         logDir: logDir
       });
 
@@ -785,6 +800,7 @@ async function handleStart(flags, forceBackground) {
       mcpPid: mcpProc.child.pid,
       modeLabel: '前台模式',
       profile: mcpProfile,
+      multiTenant: multiTenant,
       logDir: ''
     });
 
