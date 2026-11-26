@@ -20,6 +20,16 @@ test('短选项与密码 stdin', function () {
   assert.equal(parsed.flags['password-stdin'], true);
   assert.equal(parsed.flags.help, true);
 
+  const prof1 = parseArgs(['tt', 'today', '-p', 'alice']);
+  assert.equal(prof1.flags.profile, 'alice');
+  assert.deepEqual(prof1.positionals, ['tt', 'today']);
+
+  const prof2 = parseArgs(['status', '--profile=bob']);
+  assert.equal(prof2.flags.profile, 'bob');
+
+  assert.throws(function () { parseArgs(['status', '-p']); }, /选项 -p 缺少值/);
+  assert.throws(function () { parseArgs(['status', '-p', '--json']); }, /选项 -p 缺少值/);
+
   const web = parseArgs(['login', '--web', '--headless', '--no-open', '--cdp-url', 'http://127.0.0.1:9222']);
   assert.equal(web.flags.web, true);
   assert.equal(web.flags.headless, true);

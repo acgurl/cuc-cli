@@ -8,6 +8,8 @@
 - 支持表格输出与 `--json`，个人身份字段默认脱敏
 - 可选只读 HTTP 服务与 MCP 工具，供其他设备或 AI 客户端调用
 
+> 完整接口文档（CLI、HTTP 服务、MCP 工具及全部 `--json` 字段规范）请见 [docs/README.md](docs/README.md)，包含 [通用约定](docs/overview.md)、[HTTP 接口](docs/http-api.md)、[MCP 工具](docs/mcp-api.md) 及各业务域详情。
+
 ## 免责声明
 
 本项目由个人开发维护，**与中国传媒大学及学校信息化部门无关**，未获其授权、认可或支持。
@@ -625,7 +627,7 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 - 密码登录不支持滑块验证码、二次认证、设备绑定等交互步骤，这些情况请使用 `cuc login --web`
 - 站点会话过期会自动经统一认证重建；统一认证本身过期后才需要重新登录，可以先用 `cuc status` 确认
 - 网页登录使用独立浏览器 profile，不会读取你日常浏览器的 Cookie；`cuc logout` 也不会清除该 profile
-- HTTP 与 MCP 服务只做单账号转发，不提供多用户、权限分级或后台保活；登录与重新认证需在服务所在机器完成
+- `cuc profile list / create / use / rename / delete` 支持多用户凭据配置隔离与切换；CLI（`-p`/`--profile`、`CUC_PROFILE`）、HTTP（`?profile=`、`X-CUC-Profile`、`/profiles`）与 MCP（`cuc_profile` 工具、工具 `profile` 参数与 `X-CUC-Profile`）均支持按配置请求；登录与重新认证需在服务所在机器或通过扫码接口完成
 - MCP HTTP 模式默认只监听回环地址；暴露到局域网或公网前请设置随机性足够的 `CUC_MCP_KEY`、限制来源并配置 `CUC_MCP_ORIGINS`
 
 **校园卡**

@@ -72,7 +72,8 @@ function createMessageHandler(options) {
             id: id,
             signal: ctx.signal,
             emit: ctx.emit,
-            progressToken: meta.progressToken
+            progressToken: meta.progressToken,
+            profile: ctx.profile
           });
           break;
         }

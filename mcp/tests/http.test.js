@@ -172,7 +172,7 @@ test('Streamable HTTP：显式只要 JSON 时返回普通响应', async function
       body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' })
     });
     assert.strictEqual(list.status, 200);
-    assert.strictEqual((await list.json()).result.tools.length, 18);
+    assert.strictEqual((await list.json()).result.tools.length, 20);
   });
 });
 
@@ -450,7 +450,7 @@ test('旧版 SSE：endpoint 事件引导客户端把请求 POST 到 /messages', 
     assert.strictEqual(message.event, 'message');
     const payload = JSON.parse(message.data);
     assert.strictEqual(payload.id, 7);
-    assert.strictEqual(payload.result.tools.length, 18);
+    assert.strictEqual(payload.result.tools.length, 20);
 
     const notification = await fetch(base + '/messages?sessionId=' + encodeURIComponent(sessionId), {
       method: 'POST',
@@ -476,5 +476,106 @@ test('旧版 SSE：未知会话返回 404，非 POST 返回 405', async function
       headers: { 'X-API-Key': KEY }
     });
     assert.strictEqual(wrongMethod.status, 405);
+  });
+});
+
+test('多用户配置：Streamable HTTP 与旧版 SSE 支持 X-CUC-Profile 与 ?profile= 会话透传', async function () {
+  const seen = [];
+  await withMcpServer({
+    request: async function (path, query, options) {
+      seen.push({ path: path, query: query, profile: options.profile || null });
+      return { ok: true };
+    }
+  }, async function (base) {
+    // 1. Streamable HTTP: initialize 绑定 X-CUC-Profile: alice
+    const initRes = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'X-CUC-Profile': 'alice' }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', clientInfo: { name: 'test', version: '1' } }
+      })
+    });
+    assert.strictEqual(initRes.status, 200);
+    const sid = initRes.headers.get('mcp-session-id');
+
+    // 继承会话 profile=alice
+    const call1 = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'Mcp-Session-Id': sid }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'cuc_status', arguments: {} }
+      })
+    });
+    assert.strictEqual(call1.status, 200);
+
+    // 单次请求通过 ?profile=bob 覆盖
+    const call2 = await fetch(base + '/mcp?profile=bob', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'Mcp-Session-Id': sid }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'cuc_timetable', arguments: { action: 'today' } }
+      })
+    });
+    assert.strictEqual(call2.status, 200);
+
+    // 工具参数 profile=carol 优先级高于请求头
+    const call3 = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'Mcp-Session-Id': sid, 'X-CUC-Profile': 'bob' }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'cuc_timetable', arguments: { action: 'today', profile: 'carol' } }
+      })
+    });
+    assert.strictEqual(call3.status, 200);
+
+    // 非法 X-CUC-Profile 返回 400
+    const badProfile = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: jsonHeaders({ Accept: 'application/json', 'Mcp-Session-Id': sid, 'X-CUC-Profile': '../evil' }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'ping' })
+    });
+    assert.strictEqual(badProfile.status, 400);
+
+    // 2. 旧版 SSE: /sse?profile=dave 绑定会话
+    const controller = new AbortController();
+    const sseRes = await fetch(base + '/sse?key=' + encodeURIComponent(KEY) + '&profile=dave', { signal: controller.signal });
+    assert.strictEqual(sseRes.status, 200);
+    const client = createSseReader(sseRes);
+    const endpoint = await client.next();
+    const target = new URL(endpoint.data, base);
+    const sseSessionId = target.searchParams.get('sessionId');
+
+    const post = await fetch(base + '/messages?sessionId=' + encodeURIComponent(sseSessionId), {
+      method: 'POST',
+      headers: { 'X-API-Key': KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: { name: 'cuc_status', arguments: {} }
+      })
+    });
+    assert.strictEqual(post.status, 202);
+    await client.next();
+    controller.abort();
+
+    assert.deepStrictEqual(seen, [
+      { path: '/status', query: {}, profile: 'alice' },
+      { path: '/tt/today', query: {}, profile: 'bob' },
+      { path: '/tt/today', query: { profile: 'carol' }, profile: null },
+      { path: '/status', query: {}, profile: 'dave' }
+    ]);
   });
 });

@@ -222,7 +222,7 @@ async function ssoMailLogin(ssoJar, options) {
   throw new CUCError(CODES.UPSTREAM_ERROR, '校内邮箱单点登录返回了未预期的页面：' + res.url);
 }
 
-async function completeSms2fa(workingJar, challenge, options) {
+async function sendMailSmsCode(workingJar, challenge, options) {
   const opts = options || {};
   const notify = opts.onStatus || function () {};
   const entryOrigin = opts.entryOrigin || new URL(challenge.url).origin;
@@ -246,18 +246,26 @@ async function completeSms2fa(workingJar, challenge, options) {
   const sendCode = parseInt(sendText, 10);
 
   if (sendCode === 0) {
-    notify('短信验证码已发送至 ' + (challenge.mobile || '绑定手机'));
-  } else if (sendCode === 1) {
-    throw new CUCError(CODES.AUTH_FAILED, '邮箱验证会话已过期，请重新运行 cuc mail auth');
-  } else if (sendCode === 2) {
-    notify('验证码发送过于频繁，若已收到最近一条验证码可直接输入，或稍后重试');
-  } else {
-    throw new CUCError(CODES.UPSTREAM_ERROR, '短信验证码发送失败（响应：' + sendText + '）');
+    const message = '短信验证码已发送至 ' + (challenge.mobile || '绑定手机');
+    notify(message);
+    return { sent: true, throttled: false, message: message };
   }
+  if (sendCode === 2) {
+    const message = '验证码发送过于频繁，若已收到最近一条验证码可直接输入，或稍后重试';
+    notify(message);
+    return { sent: false, throttled: true, message: message };
+  }
+  if (sendCode === 1) {
+    throw new CUCError(CODES.AUTH_FAILED, '邮箱验证会话已过期，请重新发起邮箱认证');
+  }
+  throw new CUCError(CODES.UPSTREAM_ERROR, '短信验证码发送失败（响应：' + sendText + '）');
+}
 
-  const rawCode = opts.onCode
-    ? await opts.onCode(challenge)
-    : await promptText('请输入 6 位短信验证码：');
+async function submitMailSmsCode(workingJar, challenge, rawCode, options) {
+  const opts = options || {};
+  const entryOrigin = opts.entryOrigin || new URL(challenge.url).origin;
+  const http = new HttpClient({ jar: workingJar, timeout: opts.timeout || 20000 });
+
   const code = String(rawCode || '').trim();
   if (!/^\d{6}$/.test(code)) {
     throw new CUCError(CODES.INVALID_PARAM, '请输入 6 位数字短信验证码');
@@ -312,6 +320,15 @@ async function completeSms2fa(workingJar, challenge, options) {
     email: email,
     jar: mailJar
   };
+}
+
+async function completeSms2fa(workingJar, challenge, options) {
+  const opts = options || {};
+  await sendMailSmsCode(workingJar, challenge, opts);
+  const rawCode = opts.onCode
+    ? await opts.onCode(challenge)
+    : await promptText('请输入 6 位短信验证码：');
+  return submitMailSmsCode(workingJar, challenge, rawCode, opts);
 }
 
 async function authMailWithSso(options) {
@@ -446,6 +463,8 @@ module.exports = {
   extractSidFromCookies,
   parseSmsChallenge,
   ssoMailLogin,
+  sendMailSmsCode,
+  submitMailSmsCode,
   completeSms2fa,
   authMailWithSso,
   authMailWithBrowser,

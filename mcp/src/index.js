@@ -10,9 +10,11 @@ const DEFAULT_HTTP_PORT = 8788;
 const DEFAULT_HEARTBEAT_MS = 15000;
 const DEFAULT_SESSION_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_PROGRESS_INTERVAL_MS = 5000;
+const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-function loadConfig(env) {
+function loadConfig(env, overrides) {
   const source = env || process.env;
+  const opts = overrides || {};
   const url = source.CUC_SERVER_URL || 'http://127.0.0.1:8787';
   const key = source.CUC_SERVER_KEY;
   if (!key) throw new Error('缺少 CUC_SERVER_KEY（需与 cuc-server 的 Key 相同）');
@@ -27,11 +29,20 @@ function loadConfig(env) {
     throw new Error('CUC_SERVER_URL 只支持 http 或 https');
   }
 
-  return {
+  const config = {
     url: url,
     key: key,
     timeout: Number(source.CUC_MCP_TIMEOUT_MS) || 90000
   };
+  const rawProfile = opts.profile !== undefined ? opts.profile : source.CUC_PROFILE;
+  if (rawProfile !== undefined && rawProfile !== null && rawProfile !== '') {
+    const profile = String(rawProfile).trim();
+    if (!PROFILE_NAME_PATTERN.test(profile)) {
+      throw new Error('CUC_PROFILE 不是有效的配置名称：' + rawProfile);
+    }
+    config.profile = profile;
+  }
+  return config;
 }
 
 function loadHttpConfig(env, overrides) {
@@ -134,7 +145,35 @@ function createMcp(options) {
 
     const timer = startProgress(emit, ctx.progressToken);
     try {
-      const data = await request(spec.path, spec.query, { signal: controller.signal });
+      const requestOptions = { signal: controller.signal };
+      if (spec.method) requestOptions.method = spec.method;
+      if (spec.body !== undefined) requestOptions.body = spec.body;
+      if (ctx.profile && !(spec.query && spec.query.profile)) {
+        requestOptions.profile = ctx.profile;
+      }
+      const data = await request(spec.path, spec.query, requestOptions);
+      if (name === 'cuc_auth' && data) {
+        if (typeof data.qrBase64 === 'string' && data.qrBase64) {
+          const summary = Object.assign({}, data);
+          delete summary.qrBase64;
+          return {
+            content: [
+              { type: 'image', data: data.qrBase64, mimeType: data.qrMimeType || 'image/jpeg' },
+              { type: 'text', text: JSON.stringify(summary, null, 2) }
+            ]
+          };
+        }
+        if (typeof data.captchaBase64 === 'string' && data.captchaBase64) {
+          const summary = Object.assign({}, data);
+          delete summary.captchaBase64;
+          return {
+            content: [
+              { type: 'image', data: data.captchaBase64, mimeType: data.captchaMimeType || 'image/png' },
+              { type: 'text', text: JSON.stringify(summary, null, 2) }
+            ]
+          };
+        }
+      }
       return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
     } catch (error) {
       return toolError(error, controller);
@@ -157,12 +196,12 @@ function createMcp(options) {
     callTool: callTool,
     onNotification: onNotification,
     serverInfo: { name: 'cuc-cli-mcp', version: VERSION },
-    instructions: '所有工具都是只读查询。调用前可先用 cuc_status 确认会话有效。'
+    instructions: '支持只读查询、多用户配置管理（cuc_profile）及通过 cuc_auth 进行统一认证微信扫码、馆藏 OPAC、校内邮箱与校园网认证/注销。所有业务查询、cuc_status 与 cuc_auth 均支持可选 profile 参数以指定用户配置；未指定时使用当前激活配置或会话默认配置。调用业务查询前可先用 cuc_status 确认会话有效；若未登录或会话过期，可调用 cuc_auth(action="login") 获取二维码并用 cuc_auth(action="poll") 等待登录完成。'
   });
 }
 
-function start(env) {
-  const config = loadConfig(env);
+function start(env, overrides) {
+  const config = loadConfig(env, overrides);
   const handle = createMcp({ request: createClient(config) });
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
@@ -209,7 +248,7 @@ function start(env) {
 
 function startHttp(env, overrides) {
   const { createHttpServer } = require('./http');
-  const config = loadConfig(env);
+  const config = loadConfig(env, overrides);
   const httpConfig = loadHttpConfig(env, overrides);
   const handle = createMcp({ request: createClient(config) });
   const server = createHttpServer({

@@ -7,6 +7,25 @@ const { beginStream, startHeartbeat, stopHeartbeat, sendEvent } = require('./sse
 const { STREAMABLE_HTTP_VERSIONS } = require('./protocol');
 
 const MAX_BODY_BYTES = 1024 * 1024;
+const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+function readProfile(req, url) {
+  let raw = null;
+  if (url && url.searchParams.has('profile')) {
+    raw = url.searchParams.get('profile');
+  } else if (typeof req.headers['x-cuc-profile'] === 'string') {
+    raw = req.headers['x-cuc-profile'].trim();
+    if (!raw) return null;
+  } else {
+    return null;
+  }
+  if (!PROFILE_NAME_PATTERN.test(raw)) {
+    const error = new Error('非法的配置名称：' + raw);
+    error.status = 400;
+    throw error;
+  }
+  return raw;
+}
 
 // 鉴权实现与 cuc-server 共用，避免安全逻辑分叉。
 function readKey(req, url) {
@@ -115,7 +134,7 @@ function setCorsHeaders(res, origin) {
   res.setHeader('Access-Control-Allow-Origin', origin);
   if (origin !== '*') res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Headers', [
-    'Content-Type', 'X-API-Key', 'Authorization', 'MCP-Protocol-Version', 'Mcp-Session-Id'
+    'Content-Type', 'X-API-Key', 'Authorization', 'MCP-Protocol-Version', 'Mcp-Session-Id', 'X-CUC-Profile'
   ].join(', '));
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
@@ -174,7 +193,7 @@ function createHttpServer(options) {
     return { session: session, initialize: initialize };
   }
 
-  function createRequestContext(req, res, session, useSse) {
+  function createRequestContext(req, res, session, useSse, profile) {
     const controller = new AbortController();
     session.controllers.add(controller);
     res.on('close', function () {
@@ -183,7 +202,8 @@ function createHttpServer(options) {
     });
     return {
       emit: useSse ? function (payload) { sendEvent(res, payload); } : function () {},
-      signal: controller.signal
+      signal: controller.signal,
+      profile: profile || null
     };
   }
 
@@ -210,9 +230,16 @@ function createHttpServer(options) {
     }
   }
 
-  async function streamablePost(req, res) {
+  async function streamablePost(req, res, url) {
     if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) {
       return sendJson(res, 415, { error: 'Content-Type 必须是 application/json' });
+    }
+
+    let reqProfile = null;
+    try {
+      reqProfile = readProfile(req, url);
+    } catch (error) {
+      return sendJson(res, error.status || 400, { error: error.message });
     }
 
     const parsed = await readRpcMessages(req, res);
@@ -222,11 +249,15 @@ function createHttpServer(options) {
     const resolved = resolveStreamableSession(req, res, parsed.messages);
     if (!resolved) return;
     const session = resolved.session;
+    if (resolved.initialize && reqProfile) {
+      session.profile = reqProfile;
+    }
+    const effectiveProfile = reqProfile || session.profile || null;
     const responseHeaders = resolved.initialize ? { 'Mcp-Session-Id': session.id } : {};
 
     const useSse = String(req.headers.accept || '').indexOf('text/event-stream') !== -1;
     const requests = parsed.messages.filter(isRequest);
-    const context = createRequestContext(req, res, session, useSse);
+    const context = createRequestContext(req, res, session, useSse, effectiveProfile);
 
     // 通知先行处理，保证同一批里的 notifications/cancelled 能中止请求。
     parsed.messages.filter(function (message) { return !isRequest(message); }).forEach(function (message) {
@@ -276,10 +307,18 @@ function createHttpServer(options) {
     res.writeHead(204).end();
   }
 
-  function legacySse(req, res) {
+  function legacySse(req, res, url) {
+    let reqProfile = null;
+    try {
+      reqProfile = readProfile(req, url);
+    } catch (error) {
+      return sendJson(res, error.status || 400, { error: error.message });
+    }
+
     const session = store.add(store.create('sse'));
     session.res = res;
     session.controller = new AbortController();
+    session.profile = reqProfile || null;
 
     beginStream(res, null, function () {
       res.write('event: endpoint\ndata: /messages?sessionId=' + encodeURIComponent(session.id) + '\n\n');
@@ -293,6 +332,13 @@ function createHttpServer(options) {
   }
 
   async function legacyPost(req, res, url) {
+    let reqProfile = null;
+    try {
+      reqProfile = readProfile(req, url);
+    } catch (error) {
+      return sendJson(res, error.status || 400, { error: error.message });
+    }
+
     const sessionId = String(url.searchParams.get('sessionId') || '').trim();
     if (!sessionId) return sendRpcError(res, 400, -32600, '缺少 sessionId 查询参数');
     const session = store.get(sessionId);
@@ -309,7 +355,8 @@ function createHttpServer(options) {
 
     const context = {
       emit: function (payload) { sendEvent(session.res, payload); },
-      signal: session.controller.signal
+      signal: session.controller.signal,
+      profile: reqProfile || session.profile || null
     };
 
     Promise.all(parsed.messages.map(function (message) {
@@ -360,7 +407,7 @@ function createHttpServer(options) {
     }
 
     if (pathname === '/mcp') {
-      if (req.method === 'POST') return streamablePost(req, res);
+      if (req.method === 'POST') return streamablePost(req, res, url);
       if (req.method === 'GET') return streamableGet(req, res);
       if (req.method === 'DELETE') return streamableDelete(req, res);
       res.setHeader('Allow', 'GET, POST, DELETE');
@@ -368,7 +415,7 @@ function createHttpServer(options) {
     }
 
     if (pathname === '/sse') {
-      if (req.method === 'GET') return legacySse(req, res);
+      if (req.method === 'GET') return legacySse(req, res, url);
       res.setHeader('Allow', 'GET');
       return sendJson(res, 405, { error: '只支持 GET' });
     }

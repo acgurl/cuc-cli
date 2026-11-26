@@ -3,12 +3,94 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { CookieJar } = require('./cookies');
 const { CUCError, CODES } = require('./errors');
 const privacy = require('./privacy');
 
-function homeDir() {
+const DEFAULT_PROFILE = 'default';
+const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const profileStorage = new AsyncLocalStorage();
+
+function validateProfileName(name) {
+  if (typeof name !== 'string' || !PROFILE_NAME_PATTERN.test(name)) {
+    throw new CUCError(
+      CODES.INVALID_PARAM,
+      '非法的配置名称：' + name + '（仅支持字母、数字、下划线和连字符，1-64 位，且需以字母或数字开头）'
+    );
+  }
+  return name;
+}
+
+function rootDir() {
   return process.env.CUC_CLI_HOME || path.join(os.homedir(), '.cuc-cli');
+}
+
+function profilesDir() {
+  return path.join(rootDir(), 'profiles');
+}
+
+function profilesMetaPath() {
+  return path.join(rootDir(), 'profiles.json');
+}
+
+function profileDir(name) {
+  const valid = validateProfileName(name);
+  if (valid === DEFAULT_PROFILE) return rootDir();
+  return path.join(profilesDir(), valid);
+}
+
+function profileExists(name) {
+  const valid = validateProfileName(name);
+  if (valid === DEFAULT_PROFILE) return true;
+  try {
+    return fs.statSync(profileDir(valid)).isDirectory();
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function ensureRootDir() {
+  const dir = rootDir();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+function writeProfilesMeta(data) {
+  ensureRootDir();
+  const text = JSON.stringify(data, null, 2) + '\n';
+  fs.writeFileSync(profilesMetaPath(), text, { encoding: 'utf8', mode: 0o600 });
+}
+
+function getActiveProfile() {
+  const data = readJson(profilesMetaPath(), null);
+  if (data && typeof data.active === 'string' && PROFILE_NAME_PATTERN.test(data.active) && profileExists(data.active)) {
+    return data.active;
+  }
+  return DEFAULT_PROFILE;
+}
+
+function currentProfile() {
+  const scoped = profileStorage.getStore();
+  if (scoped) return scoped;
+  const envProfile = process.env.CUC_PROFILE;
+  if (envProfile !== undefined && envProfile !== '') {
+    return validateProfileName(envProfile);
+  }
+  return getActiveProfile();
+}
+
+function runWithProfile(name, fn) {
+  if (name === undefined || name === null || name === '') {
+    return fn();
+  }
+  const valid = validateProfileName(name);
+  return profileStorage.run(valid, fn);
+}
+
+function homeDir() {
+  return profileDir(currentProfile());
 }
 
 function ensureHome() {
@@ -276,7 +358,141 @@ function qrCodePath() {
   return path.join(homeDir(), 'qrcode.jpg');
 }
 
+function createProfile(name) {
+  const valid = validateProfileName(name);
+  if (valid === DEFAULT_PROFILE || profileExists(valid)) {
+    throw new CUCError(CODES.INVALID_PARAM, '配置已存在：' + valid);
+  }
+  fs.mkdirSync(profileDir(valid), { recursive: true, mode: 0o700 });
+  return { name: valid, active: getActiveProfile() === valid };
+}
+
+function setActiveProfile(name) {
+  const valid = validateProfileName(name);
+  if (!profileExists(valid)) {
+    throw new CUCError(
+      CODES.INVALID_PARAM,
+      '配置不存在：' + valid + '，请先运行 cuc profile create ' + valid + ' 或 cuc login --profile ' + valid
+    );
+  }
+  writeProfilesMeta({ version: 1, active: valid });
+  return valid;
+}
+
+function deleteProfile(name) {
+  const valid = validateProfileName(name);
+  if (valid === DEFAULT_PROFILE) {
+    throw new CUCError(CODES.INVALID_PARAM, '默认配置 default 不能删除，如需清除会话请运行 cuc logout');
+  }
+  if (!profileExists(valid)) {
+    throw new CUCError(CODES.INVALID_PARAM, '配置不存在：' + valid);
+  }
+  const wasActive = getActiveProfile() === valid;
+  fs.rmSync(profileDir(valid), { recursive: true, force: true });
+  if (wasActive) {
+    writeProfilesMeta({ version: 1, active: DEFAULT_PROFILE });
+  }
+  return { deleted: true, name: valid, active: getActiveProfile() };
+}
+
+function renameProfile(oldName, newName) {
+  const from = validateProfileName(oldName);
+  const to = validateProfileName(newName);
+  if (from === DEFAULT_PROFILE) {
+    throw new CUCError(CODES.INVALID_PARAM, '默认配置 default 不能重命名');
+  }
+  if (to === DEFAULT_PROFILE) {
+    throw new CUCError(CODES.INVALID_PARAM, '不能重命名为保留名称 default');
+  }
+  if (!profileExists(from)) {
+    throw new CUCError(CODES.INVALID_PARAM, '配置不存在：' + from);
+  }
+  if (profileExists(to)) {
+    throw new CUCError(CODES.INVALID_PARAM, '目标配置已存在：' + to);
+  }
+  const wasActive = getActiveProfile() === from;
+  fs.renameSync(profileDir(from), profileDir(to));
+  if (wasActive) {
+    writeProfilesMeta({ version: 1, active: to });
+  }
+  return { renamed: true, from: from, to: to, active: getActiveProfile() };
+}
+
+function safeProbe(fn, state) {
+  try {
+    return fn();
+  } catch (error) {
+    state.corrupted = true;
+    return null;
+  }
+}
+
+function inspectProfileSummary(name, active, current) {
+  return runWithProfile(name, function () {
+    const state = { corrupted: false };
+    const session = safeProbe(loadSession, state);
+    const mail = safeProbe(loadMailSession, state);
+    const inet = safeProbe(loadInetSession, state);
+    const opac = safeProbe(loadOpacCookies, state);
+    const summary = {
+      name: name,
+      active: active === name,
+      current: current === name,
+      loggedIn: Boolean(session),
+      source: session ? session.source : null,
+      updatedAt: session ? session.updatedAt : null,
+      sites: {
+        sso: Boolean(session),
+        mail: Boolean(mail),
+        net: Boolean(inet),
+        opac: Boolean(opac)
+      }
+    };
+    if (state.corrupted) summary.corrupted = true;
+    return summary;
+  });
+}
+
+function listProfiles() {
+  const active = getActiveProfile();
+  const current = currentProfile();
+  const names = [DEFAULT_PROFILE];
+  let entries = [];
+  try {
+    entries = fs.readdirSync(profilesDir(), { withFileTypes: true });
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const extra = entries
+    .filter(function (entry) {
+      return entry.isDirectory() && entry.name !== DEFAULT_PROFILE && PROFILE_NAME_PATTERN.test(entry.name);
+    })
+    .map(function (entry) { return entry.name; })
+    .sort();
+  names.push.apply(names, extra);
+
+  return names.map(function (name) {
+    return inspectProfileSummary(name, active, current);
+  });
+}
+
 module.exports = {
+  DEFAULT_PROFILE,
+  PROFILE_NAME_PATTERN,
+  validateProfileName,
+  rootDir,
+  profilesDir,
+  profilesMetaPath,
+  profileDir,
+  profileExists,
+  getActiveProfile,
+  currentProfile,
+  runWithProfile,
+  createProfile,
+  setActiveProfile,
+  deleteProfile,
+  renameProfile,
+  listProfiles,
   homeDir,
   ensureHome,
   sessionPath,

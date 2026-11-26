@@ -6,8 +6,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  loadConfig, loadSession, configPath, sessionPath,
+  DEFAULT_PROFILE,
+  rootDir, profileDir, profileExists, getActiveProfile, currentProfile, runWithProfile,
+  createProfile, setActiveProfile, deleteProfile, renameProfile, listProfiles,
+  loadConfig, saveConfig, loadSession, saveSession, configPath, sessionPath,
   opacPath, loadOpacCookies, saveOpacCookies, clearOpacCookies,
+  inetPath, loadInetSession, saveInetSession, clearInetSession,
   mailPath, loadMailSession, saveMailSession, clearMailSession
 } = require('../src/store');
 const { CookieJar } = require('../src/cookies');
@@ -152,5 +156,115 @@ test('损坏的校内邮箱会话文件提示重新 auth', function () {
   withHome(function () {
     fs.writeFileSync(mailPath(), '{ not json', 'utf8');
     assert.throws(loadMailSession, /校内邮箱会话文件损坏，请运行 cuc mail auth/);
+  });
+});
+
+test('多用户配置：默认向后兼容、创建/切换/重命名/删除与凭据完全隔离', function () {
+  withHome(function (home) {
+    assert.equal(currentProfile(), DEFAULT_PROFILE);
+    assert.equal(getActiveProfile(), DEFAULT_PROFILE);
+    assert.equal(profileDir(DEFAULT_PROFILE), home);
+    assert.equal(sessionPath(), path.join(home, 'session.json'));
+
+    const createdAlice = createProfile('alice');
+    assert.deepEqual(createdAlice, { name: 'alice', active: false });
+    assert.equal(profileExists('alice'), true);
+    createProfile('bob');
+
+    // 在不同配置下保存独立凭据与配置
+    const jarDefault = new CookieJar();
+    jarDefault.add({ name: 'CASTGC', value: 'TGT-DEFAULT', domain: 'sso.cuc.edu.cn', hostOnly: true, path: '/', expires: null });
+    saveSession(jarDefault, { source: 'wechat', username: '209999999999' });
+
+    runWithProfile('alice', function () {
+      const jar = new CookieJar();
+      jar.add({ name: 'CASTGC', value: 'TGT-ALICE', domain: 'sso.cuc.edu.cn', hostOnly: true, path: '/', expires: null });
+      saveSession(jar, { source: 'password', username: '209999999999' });
+      saveConfig({ username: 'alice_user' });
+      saveMailSession(jar, { source: 'sso', email: '209999999999@mails.cuc.edu.cn', origin: 'https://mail.qiye.163.com', sid: 'sid-a' });
+      saveInetSession(jar, { source: 'web', username: '209999999999' });
+      saveOpacCookies(jar);
+      assert.equal(sessionPath(), path.join(home, 'profiles', 'alice', 'session.json'));
+    });
+
+    runWithProfile('bob', function () {
+      const jar = new CookieJar();
+      jar.add({ name: 'CASTGC', value: 'TGT-BOB', domain: 'sso.cuc.edu.cn', hostOnly: true, path: '/', expires: null });
+      saveSession(jar, { source: 'web' });
+      saveConfig({ username: 'bob_user' });
+      assert.equal(loadMailSession(), null);
+      assert.equal(loadInetSession(), null);
+      assert.equal(loadOpacCookies(), null);
+    });
+
+    assert.equal(loadSession().jar.cookies[0].value, 'TGT-DEFAULT');
+    assert.equal(runWithProfile('alice', function () { return loadConfig().username; }), 'alice_user');
+    assert.equal(runWithProfile('bob', function () { return loadConfig().username; }), 'bob_user');
+
+    // 切换默认激活配置
+    assert.equal(setActiveProfile('alice'), 'alice');
+    assert.equal(getActiveProfile(), 'alice');
+    assert.equal(currentProfile(), 'alice');
+    assert.equal(loadSession().jar.cookies[0].value, 'TGT-ALICE');
+
+    // CUC_PROFILE 优先级高于 profiles.json，低于 runWithProfile
+    process.env.CUC_PROFILE = 'bob';
+    try {
+      assert.equal(currentProfile(), 'bob');
+      assert.equal(loadConfig().username, 'bob_user');
+      assert.equal(runWithProfile('alice', function () { return currentProfile(); }), 'alice');
+    } finally {
+      delete process.env.CUC_PROFILE;
+    }
+
+    // 列表摘要不包含明文用户名或邮箱
+    const list = listProfiles();
+    assert.deepEqual(list.map(function (item) { return item.name; }), ['default', 'alice', 'bob']);
+    const aliceSummary = list.find(function (item) { return item.name === 'alice'; });
+    assert.equal(aliceSummary.active, true);
+    assert.equal(aliceSummary.loggedIn, true);
+    assert.deepEqual(aliceSummary.sites, { sso: true, mail: true, net: true, opac: true });
+    assert.equal(JSON.stringify(list).includes('alice_user'), false);
+
+    // 重命名与删除激活配置时自动回退 default
+    const renamed = renameProfile('alice', 'alice2');
+    assert.deepEqual(renamed, { renamed: true, from: 'alice', to: 'alice2', active: 'alice2' });
+    assert.equal(profileExists('alice'), false);
+    assert.equal(profileExists('alice2'), true);
+
+    const deleted = deleteProfile('alice2');
+    assert.deepEqual(deleted, { deleted: true, name: 'alice2', active: 'default' });
+    assert.equal(getActiveProfile(), 'default');
+  });
+});
+
+test('多用户配置：并发异步隔离与参数校验', async function () {
+  await new Promise(function (resolve, reject) {
+    withHome(function () {
+      createProfile('u1');
+      createProfile('u2');
+
+      Promise.all([
+        runWithProfile('u1', async function () {
+          await new Promise(function (r) { setTimeout(r, 15); });
+          saveConfig({ tag: 'one' });
+          return currentProfile() + ':' + loadConfig().tag;
+        }),
+        runWithProfile('u2', async function () {
+          await new Promise(function (r) { setTimeout(r, 5); });
+          saveConfig({ tag: 'two' });
+          return currentProfile() + ':' + loadConfig().tag;
+        })
+      ]).then(function (results) {
+        assert.deepEqual(results, ['u1:one', 'u2:two']);
+        assert.throws(function () { createProfile('../bad'); }, /非法的配置名称/);
+        assert.throws(function () { createProfile('-bad'); }, /非法的配置名称/);
+        assert.throws(function () { createProfile('default'); }, /配置已存在/);
+        assert.throws(function () { deleteProfile('default'); }, /不能删除/);
+        assert.throws(function () { renameProfile('default', 'x'); }, /不能重命名/);
+        assert.throws(function () { setActiveProfile('missing'); }, /配置不存在/);
+        resolve();
+      }).catch(reject);
+    });
   });
 });

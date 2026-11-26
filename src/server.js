@@ -5,6 +5,9 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { authorize: authorizeRequest } = require('./http-auth');
 const { HTTP_BLOCKED_FLAGS: BLOCKED_FLAGS, HTTP_BOOLEAN_FLAGS: BOOLEAN_FLAGS } = require('./flags');
+const { CODES } = require('./errors');
+const store = require('./store');
+const { createLoginManager } = require('./auth/login-manager');
 
 const CLI_BIN = path.join(__dirname, '..', 'bin', 'cuc.js');
 const DEFAULT_HOST = '127.0.0.1';
@@ -34,9 +37,29 @@ const BLOCKED_PATHS = new Set([
 const INDEX = {
   name: 'cuc-cli server',
   auth: 'X-API-Key 或 Authorization: Bearer <key>',
-  usage: 'GET /<命令>/<子命令>?<选项>=<值>',
+  usage: 'GET /<命令>/<子命令>?<选项>=<值>；支持 ?profile=<名称> 或请求头 X-CUC-Profile 指定用户配置；配置管理见 /profiles；微信扫码与子站点认证注销见 /auth/*',
   examples: [
     'GET /status',
+    'GET /profiles',
+    'POST /profiles',
+    'POST /profiles/use',
+    'DELETE /profiles/<name>',
+    'POST /auth/login/wechat?profile=alice',
+    'GET /auth/login/wechat/<taskId>?wait=1',
+    'GET /auth/login/wechat/<taskId>/qr',
+    'DELETE /auth/login/wechat/<taskId>',
+    'POST /auth/logout',
+    'POST /auth/lib/book',
+    'POST /auth/lib/book/logout',
+    'POST /auth/mail',
+    'POST /auth/mail/<taskId>/sms',
+    'POST /auth/mail/logout',
+    'POST /auth/net',
+    'GET /auth/net/<taskId>/captcha',
+    'POST /auth/net/<taskId>/submit',
+    'POST /auth/net/<taskId>/sms',
+    'DELETE /auth/net/<taskId>',
+    'POST /auth/net/logout',
     'GET /tt/today?date=2026-10-24',
     'GET /jw/exams?term=2026-2027-1',
     'GET /jw/scores',
@@ -77,13 +100,32 @@ const INDEX = {
     'GET /mail/list?size=10',
     'GET /mail/show/<id>'
   ],
-  note: '只读；login/logout 与 --show-pii 不暴露；个人身份字段默认脱敏；响应为 CLI --json 的输出'
+  note: '业务查询只读；支持 /auth/* 统一认证微信扫码、馆藏 OPAC、校内邮箱及校园网认证与注销；不支持 --show-pii；个人身份字段默认脱敏；响应为 CLI --json 的输出'
 };
 
 function httpError(status, message) {
   const error = new Error(message);
   error.status = status;
   return error;
+}
+
+function validateProfileOrThrow(value) {
+  try {
+    return store.validateProfileName(value);
+  } catch (error) {
+    throw httpError(400, error && error.message ? error.message : '非法的配置名称');
+  }
+}
+
+function extractProfile(req, url) {
+  if (url.searchParams.has('profile')) {
+    return validateProfileOrThrow(url.searchParams.get('profile'));
+  }
+  const rawHeader = req.headers['x-cuc-profile'];
+  if (typeof rawHeader === 'string' && rawHeader.trim()) {
+    return validateProfileOrThrow(rawHeader.trim());
+  }
+  return null;
 }
 
 function buildArgv(url) {
@@ -122,6 +164,7 @@ function buildArgv(url) {
       continue;
     }
     if (value === '') throw httpError(400, '选项 --' + name + ' 缺少值');
+    if (name === 'profile') validateProfileOrThrow(value);
     argv.push('--' + name, value);
   }
   argv.push('--json');
@@ -138,6 +181,9 @@ function runCli(argv, options) {
   delete env.CUC_SERVER_KEY;
   // 网关调用不得继承本地终端的原文开关。
   delete env.CUC_SHOW_PII;
+  if (opts.profile) {
+    env.CUC_PROFILE = opts.profile;
+  }
   return new Promise(function (resolve) {
     execFile(process.execPath, [CLI_BIN].concat(argv), {
       timeout: opts.timeout || DEFAULT_TIMEOUT_MS,
@@ -181,14 +227,291 @@ function sendJson(res, status, body) {
   res.end(text);
 }
 
+function statusForAuthError(error) {
+  if (error && typeof error.status === 'number') return error.status;
+  if (!error || !error.code) return 500;
+  if (error.code === CODES.UPSTREAM_ERROR) return 502;
+  if (error.code === CODES.TIMEOUT) return 504;
+  if (error.code === CODES.INVALID_PARAM) return 400;
+  if (error.code === CODES.AUTH_REQUIRED || error.code === CODES.AUTH_FAILED) return 401;
+  return 500;
+}
+
+function readJsonBody(req, maxBytes) {
+  const limit = maxBytes || 64 * 1024;
+  return new Promise(function (resolve, reject) {
+    const chunks = [];
+    let total = 0;
+    let rejected = false;
+
+    req.on('data', function (chunk) {
+      if (rejected) return;
+      total += chunk.length;
+      if (total > limit) {
+        rejected = true;
+        reject(httpError(413, '请求体过大'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', function () {
+      if (rejected) return;
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (!text) {
+        resolve({});
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (error) {
+        reject(httpError(400, '请求体必须是有效的 JSON'));
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        reject(httpError(400, '请求体必须是 JSON 对象'));
+        return;
+      }
+      resolve(parsed);
+    });
+    req.on('error', function (error) {
+      if (rejected) return;
+      reject(httpError(400, '读取请求体失败：' + (error && error.message ? error.message : String(error))));
+    });
+  });
+}
+
+function sendMethodNotAllowed(res, allow) {
+  res.setHeader('Allow', allow);
+  return sendJson(res, 405, { error: '只支持 ' + allow });
+}
+
+async function handleProfilesRoute(req, res, url) {
+  const segments = url.pathname.split('/').filter(Boolean);
+  try {
+    if (segments.length === 1) {
+      if (req.method === 'GET') {
+        return sendJson(res, 200, {
+          active: store.getActiveProfile(),
+          current: store.currentProfile(),
+          profiles: store.listProfiles()
+        });
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const created = store.createProfile(body.name);
+        return sendJson(res, 200, { created: true, name: created.name, active: created.active });
+      }
+      return sendMethodNotAllowed(res, 'GET, POST');
+    }
+
+    if (segments.length === 2 && segments[1] === 'use') {
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      const body = await readJsonBody(req);
+      const active = store.setActiveProfile(body.name);
+      return sendJson(res, 200, { switched: true, active: active });
+    }
+
+    if (segments.length === 2) {
+      if (req.method !== 'DELETE') return sendMethodNotAllowed(res, 'DELETE');
+      return sendJson(res, 200, store.deleteProfile(segments[1]));
+    }
+
+    return sendJson(res, 404, { error: '未知配置接口：' + url.pathname });
+  } catch (error) {
+    return sendJson(res, statusForAuthError(error), { error: error && error.message ? error.message : String(error) });
+  }
+}
+
+async function handleAuthRoute(req, res, url, authManager, profile) {
+  const segments = url.pathname.split('/').filter(Boolean);
+  const taskOpts = profile ? { profile: profile } : undefined;
+
+  try {
+    if (segments.length === 3 && segments[1] === 'login' && segments[2] === 'wechat') {
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      const task = await authManager.startWechatLogin();
+      return sendJson(res, 200, task);
+    }
+
+    if (segments.length === 5 && segments[1] === 'login' && segments[2] === 'wechat' && segments[4] === 'qr') {
+      const taskId = segments[3];
+      if (!SEGMENT_PATTERN.test(taskId)) return sendJson(res, 400, { error: '非法任务 ID' });
+      if (req.method !== 'GET') return sendMethodNotAllowed(res, 'GET');
+      const image = authManager.getQrImage(taskId, taskOpts);
+      if (!image) return sendJson(res, 404, { error: '扫码任务或二维码不存在' });
+      res.writeHead(200, {
+        'Content-Type': image.mimeType || 'image/jpeg',
+        'Content-Length': image.buffer.length,
+        'Cache-Control': 'no-store'
+      });
+      res.end(image.buffer);
+      return;
+    }
+
+    if (segments.length === 4 && segments[1] === 'login' && segments[2] === 'wechat') {
+      const taskId = segments[3];
+      if (!SEGMENT_PATTERN.test(taskId)) return sendJson(res, 400, { error: '非法任务 ID' });
+
+      if (req.method === 'DELETE') {
+        const task = authManager.cancelTask(taskId, taskOpts);
+        if (!task) return sendJson(res, 404, { error: '扫码任务不存在或已过期' });
+        return sendJson(res, 200, task);
+      }
+
+      if (req.method !== 'GET') return sendMethodNotAllowed(res, 'GET, DELETE');
+
+      const waitRaw = url.searchParams.get('wait');
+      let shouldWait = false;
+      if (waitRaw !== null) {
+        if (waitRaw === '' || waitRaw === '1' || waitRaw === 'true') shouldWait = true;
+        else if (waitRaw !== '0' && waitRaw !== 'false') {
+          return sendJson(res, 400, { error: '选项 wait 只接受 0 或 1' });
+        }
+      }
+
+      let timeoutMs;
+      if (url.searchParams.has('timeout')) {
+        const rawTimeout = url.searchParams.get('timeout');
+        const parsed = Number(rawTimeout);
+        if (!rawTimeout || !Number.isFinite(parsed) || parsed <= 0) {
+          return sendJson(res, 400, { error: '选项 timeout 必须是正数' });
+        }
+        timeoutMs = parsed;
+      }
+
+      if (!shouldWait) {
+        const task = authManager.getTask(taskId, taskOpts);
+        if (!task) return sendJson(res, 404, { error: '扫码任务不存在或已过期' });
+        return sendJson(res, 200, task);
+      }
+
+      const ac = new AbortController();
+      const onClose = function () {
+        if (!res.writableEnded) ac.abort();
+      };
+      res.on('close', onClose);
+      try {
+        const waitOpts = { timeoutMs: timeoutMs, signal: ac.signal };
+        if (profile) waitOpts.profile = profile;
+        const task = await authManager.waitForTask(taskId, waitOpts);
+        if (res.writableEnded) return;
+        if (!task) return sendJson(res, 404, { error: '扫码任务不存在或已过期' });
+        return sendJson(res, 200, task);
+      } finally {
+        res.off('close', onClose);
+      }
+    }
+
+    if (segments.length === 2 && segments[1] === 'logout') {
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      return sendJson(res, 200, authManager.logout());
+    }
+
+    if (segments.length === 3 && segments[1] === 'lib' && segments[2] === 'book') {
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      return sendJson(res, 200, await authManager.authOpac());
+    }
+
+    if (segments.length === 4 && segments[1] === 'lib' && segments[2] === 'book' && segments[3] === 'logout') {
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      return sendJson(res, 200, authManager.logoutOpac());
+    }
+
+    if (segments.length === 2 && segments[1] === 'mail') {
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      return sendJson(res, 200, await authManager.startMailAuth());
+    }
+
+    if (segments.length === 3 && segments[1] === 'mail' && segments[2] === 'logout') {
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      return sendJson(res, 200, authManager.logoutMail());
+    }
+
+    if (segments.length === 4 && segments[1] === 'mail' && segments[3] === 'sms') {
+      const taskId = segments[2];
+      if (!SEGMENT_PATTERN.test(taskId)) return sendJson(res, 400, { error: '非法任务 ID' });
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      const body = await readJsonBody(req);
+      const result = await authManager.submitMailSms(taskId, body.code, taskOpts);
+      if (!result) return sendJson(res, 404, { error: '邮箱验证任务不存在或已过期' });
+      return sendJson(res, 200, result);
+    }
+
+    if (segments.length === 2 && segments[1] === 'net') {
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      return sendJson(res, 200, await authManager.startNetLogin());
+    }
+
+    if (segments.length === 3 && segments[1] === 'net' && segments[2] === 'logout') {
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      return sendJson(res, 200, authManager.logoutNet());
+    }
+
+    if (segments.length === 4 && segments[1] === 'net' && segments[3] === 'captcha') {
+      const taskId = segments[2];
+      if (!SEGMENT_PATTERN.test(taskId)) return sendJson(res, 400, { error: '非法任务 ID' });
+      if (req.method !== 'GET') return sendMethodNotAllowed(res, 'GET');
+      const image = authManager.getNetCaptchaImage(taskId, taskOpts);
+      if (!image) return sendJson(res, 404, { error: '校园网登录任务或验证码不存在' });
+      res.writeHead(200, {
+        'Content-Type': image.mimeType || 'image/png',
+        'Content-Length': image.buffer.length,
+        'Cache-Control': 'no-store'
+      });
+      res.end(image.buffer);
+      return;
+    }
+
+    if (segments.length === 4 && segments[1] === 'net' && segments[3] === 'submit') {
+      const taskId = segments[2];
+      if (!SEGMENT_PATTERN.test(taskId)) return sendJson(res, 400, { error: '非法任务 ID' });
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      const body = await readJsonBody(req);
+      const result = await authManager.submitNetLogin(taskId, body, taskOpts);
+      if (!result) return sendJson(res, 404, { error: '校园网登录任务不存在或已过期' });
+      return sendJson(res, 200, result);
+    }
+
+    if (segments.length === 4 && segments[1] === 'net' && segments[3] === 'sms') {
+      const taskId = segments[2];
+      if (!SEGMENT_PATTERN.test(taskId)) return sendJson(res, 400, { error: '非法任务 ID' });
+      if (req.method !== 'POST') return sendMethodNotAllowed(res, 'POST');
+      const body = await readJsonBody(req);
+      const result = await authManager.submitNetSms(taskId, body.smsCode, taskOpts);
+      if (!result) return sendJson(res, 404, { error: '校园网登录任务不存在或已过期' });
+      return sendJson(res, 200, result);
+    }
+
+    if (segments.length === 3 && segments[1] === 'net') {
+      const taskId = segments[2];
+      if (!SEGMENT_PATTERN.test(taskId)) return sendJson(res, 400, { error: '非法任务 ID' });
+      if (req.method !== 'DELETE') return sendMethodNotAllowed(res, 'DELETE');
+      const result = authManager.cancelNetTask(taskId, taskOpts);
+      if (!result) return sendJson(res, 404, { error: '校园网登录任务不存在或已过期' });
+      return sendJson(res, 200, result);
+    }
+
+    return sendJson(res, 404, { error: '未知认证接口：' + url.pathname });
+  } catch (error) {
+    return sendJson(res, statusForAuthError(error), { error: error && error.message ? error.message : String(error) });
+  }
+}
+
 function createHandler(options) {
   const opts = options || {};
   const expectedKey = opts.key;
   const run = opts.runCli || runCli;
   const timeout = opts.timeout || DEFAULT_TIMEOUT_MS;
   const logging = opts.log !== false;
+  let authManager = opts.authManager || null;
 
-  return async function handler(req, res) {
+  function getAuthManager() {
+    if (!authManager) authManager = createLoginManager();
+    return authManager;
+  }
+
+  async function handler(req, res) {
     const started = Date.now();
     if (logging) {
       res.on('finish', function () {
@@ -197,10 +520,6 @@ function createHandler(options) {
       });
     }
 
-    if (req.method !== 'GET') {
-      res.setHeader('Allow', 'GET');
-      return sendJson(res, 405, { error: '只支持 GET' });
-    }
     if (!authorize(req, expectedKey)) {
       return sendJson(res, 401, { error: '未授权：缺少或错误的 API Key' });
     }
@@ -210,6 +529,29 @@ function createHandler(options) {
       url = new URL(req.url || '/', 'http://localhost');
     } catch (error) {
       return sendJson(res, 400, { error: '非法 URL' });
+    }
+
+    let requestedProfile = null;
+    try {
+      requestedProfile = extractProfile(req, url);
+    } catch (error) {
+      return sendJson(res, error.status || 400, { error: error.message });
+    }
+
+    if (url.pathname === '/profiles' || url.pathname.indexOf('/profiles/') === 0) {
+      return store.runWithProfile(requestedProfile, function () {
+        return handleProfilesRoute(req, res, url);
+      });
+    }
+
+    if (url.pathname === '/auth' || url.pathname.indexOf('/auth/') === 0) {
+      return store.runWithProfile(requestedProfile, function () {
+        return handleAuthRoute(req, res, url, getAuthManager(), requestedProfile);
+      });
+    }
+
+    if (req.method !== 'GET') {
+      return sendMethodNotAllowed(res, 'GET');
     }
     if (url.pathname === '/' || url.pathname === '') {
       return sendJson(res, 200, INDEX);
@@ -222,7 +564,11 @@ function createHandler(options) {
       return sendJson(res, error.status || 400, { error: error.message });
     }
 
-    const result = await run(argv, { timeout: timeout });
+    const runOptions = { timeout: timeout };
+    if (requestedProfile && !url.searchParams.has('profile')) {
+      runOptions.profile = requestedProfile;
+    }
+    const result = await run(argv, runOptions);
     if (result.code !== 0) {
       const message = String(result.stderr || '').trim() || '命令执行失败（退出码 ' + result.code + '）';
       return sendJson(res, statusForExit(result.code), { error: message, exitCode: result.code });
@@ -236,14 +582,33 @@ function createHandler(options) {
       return sendJson(res, 502, { error: 'CLI 返回了非 JSON 输出', detail: text.slice(0, 2000) });
     }
     return sendJson(res, 200, body);
-  };
+  }
+
+  handler.getAuthManager = getAuthManager;
+  return handler;
 }
 
 function createServer(options) {
   const opts = options || {};
   const key = opts.key || process.env.CUC_SERVER_KEY;
   if (!key) throw new Error('缺少 CUC_SERVER_KEY');
-  return http.createServer(createHandler({ key: key, runCli: opts.runCli, timeout: opts.timeout, log: opts.log }));
+  const handler = createHandler({
+    key: key,
+    runCli: opts.runCli,
+    timeout: opts.timeout,
+    log: opts.log,
+    authManager: opts.authManager
+  });
+  const server = http.createServer(handler);
+  server.on('close', function () {
+    if (opts.authManager) {
+      opts.authManager.dispose();
+    } else if (typeof handler.getAuthManager === 'function') {
+      // 仅当已被懒创建或直接通过 handler.dispose 关闭时安全释放
+      handler.getAuthManager().dispose();
+    }
+  });
+  return server;
 }
 
 function main() {

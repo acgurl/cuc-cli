@@ -3,7 +3,7 @@
 const Out = require('../output');
 const { CUCError, CODES } = require('../errors');
 const { promptText, promptHidden, openFile } = require('../prompt');
-const { loadConfig, saveConfig, loadSession, saveSession, clearSession, sessionPath } = require('../store');
+const { loadConfig, saveConfig, loadSession, saveSession, clearSession, sessionPath, currentProfile } = require('../store');
 const { loginWithPassword } = require('../auth/cas');
 const { loginWithWechat } = require('../auth/wechat');
 const { loginWithBrowser } = require('../auth/browser');
@@ -28,41 +28,43 @@ function readStdin() {
   });
 }
 
-async function activityTokensFor(jar) {
+async function activityTokensFor(jar, warn) {
   try {
     return await acquireActivityTokens(jar);
   } catch (error) {
-    Out.printWarning('活动平台会话未建立：' + error.message);
+    warn('活动平台会话未建立：' + error.message);
     return null;
   }
 }
 
-async function establishMessageSession(jar) {
+async function establishMessageSession(jar, warn) {
   try {
     await new MessageClient({ jar: jar }).ensureLogin();
     return true;
   } catch (error) {
-    Out.printWarning('消息中心会话未建立：' + error.message);
+    warn('消息中心会话未建立：' + error.message);
     return false;
   }
 }
 
-async function establishLmsSession(jar) {
+async function establishLmsSession(jar, warn) {
   try {
     await new LmsClient(jar).ensureLogin();
     return true;
   } catch (error) {
-    Out.printWarning('畅课会话未建立：' + error.message);
+    warn('畅课会话未建立：' + error.message);
     return false;
   }
 }
 
 // 三个站点会话互不依赖，并行建立；任一失败只告警，不影响登录结果。
-async function prepareLoginSession(result) {
+async function prepareLoginSession(result, options) {
+  const opts = options || {};
+  const warn = typeof opts.onWarning === 'function' ? opts.onWarning : Out.printWarning;
   const [tokens] = await Promise.all([
-    activityTokensFor(result.jar),
-    establishMessageSession(result.jar),
-    establishLmsSession(result.jar)
+    activityTokensFor(result.jar, warn),
+    establishMessageSession(result.jar, warn),
+    establishLmsSession(result.jar, warn)
   ]);
   return tokens ? { activity: tokens } : null;
 }
@@ -126,7 +128,7 @@ async function handleLogin(flags) {
       tokens: tokens
     });
     Out.printWarnings(result.warnings || []);
-    Out.printSuccess('登录成功（微信扫码），会话已保存到 ' + sessionPath());
+    Out.printSuccess('登录成功（微信扫码，配置：' + currentProfile() + '），会话已保存到 ' + sessionPath());
     return;
   }
 
@@ -158,7 +160,7 @@ async function handleLogin(flags) {
       }
     }
     Out.printWarnings(result.warnings || []);
-    Out.printSuccess('登录成功（网页登录），会话已保存到 ' + sessionPath());
+    Out.printSuccess('登录成功（网页登录，配置：' + currentProfile() + '），会话已保存到 ' + sessionPath());
     if (result.kept) Out.printStatus('按要求保留浏览器窗口');
     return;
   }
@@ -195,12 +197,13 @@ async function handleLogin(flags) {
     tokens: tokens
   });
   Out.printWarnings(result.warnings);
-  Out.printSuccess('登录成功（密码登录），会话已保存到 ' + sessionPath());
+  Out.printSuccess('登录成功（密码登录，配置：' + currentProfile() + '），会话已保存到 ' + sessionPath());
 }
 
 function handleLogout() {
   const removed = clearSession();
-  Out.printSuccess(removed ? '本地会话已清除' : '当前没有保存的会话');
+  const profileName = currentProfile();
+  Out.printSuccess(removed ? '本地会话已清除（配置：' + profileName + '）' : '当前没有保存的会话（配置：' + profileName + '）');
 }
 
 const STATUS_SITES = [
@@ -232,9 +235,10 @@ async function sessionProfile(result) {
   }
 }
 
-function statusPayload(session, result, profile) {
+function statusPayload(session, result, profile, profileName) {
   return {
     loggedIn: true,
+    profileName: profileName || currentProfile(),
     valid: result.sso || anySiteUp(result),
     sso: result.sso,
     source: session.source,
@@ -256,8 +260,9 @@ const SOURCE_LABELS = {
   password: '密码登录'
 };
 
-function printSession(result, session, profile) {
+function printSession(result, session, profile, profileName) {
   const pairs = [
+    ['配置', profileName || currentProfile()],
     ['来源', SOURCE_LABELS[session.source] || session.source || '未知'],
     ['保存时间', session.updatedAt || '未知'],
     ['统一认证', result.sso ? Out.green('可用') : Out.red('不可用')]
@@ -283,12 +288,13 @@ function printSessionErrors(result) {
 }
 
 async function handleStatus(flags) {
+  const profileName = currentProfile();
   const session = loadSession();
   if (!session) {
     if (flags.json) {
-      Out.printJson({ loggedIn: false });
+      Out.printJson({ loggedIn: false, profileName: profileName });
     } else {
-      Out.printTitle('未登录');
+      Out.printTitle('未登录（配置：' + profileName + '）');
       Out.printStatus('运行 cuc login（微信扫码）、cuc login --web（网页）或 cuc login --password（密码）');
     }
     return;
@@ -300,12 +306,12 @@ async function handleStatus(flags) {
   const profile = await sessionProfile(result);
 
   if (flags.json) {
-    Out.printJson(statusPayload(session, result, profile));
+    Out.printJson(statusPayload(session, result, profile, profileName));
     return;
   }
 
   Out.printTitle(sessionTitle(result));
-  printSession(result, session, profile);
+  printSession(result, session, profile, profileName);
   if (refreshed) Out.printStatus('已刷新并保存会话');
   if (!result.sso) {
     Out.printStatus('运行 cuc login 或 cuc login --web 重新登录');
@@ -315,4 +321,4 @@ async function handleStatus(flags) {
   printSessionErrors(result);
 }
 
-module.exports = { handleLogin, handleLogout, handleStatus, statusPayload, resolveLoginMode };
+module.exports = { handleLogin, handleLogout, handleStatus, statusPayload, resolveLoginMode, prepareLoginSession };

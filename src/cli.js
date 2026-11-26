@@ -2,8 +2,10 @@
 
 const Out = require('./output');
 const privacy = require('./privacy');
+const store = require('./store');
 const { CUCError, CODES, exitCodeFor } = require('./errors');
 const { handleLogin, handleLogout, handleStatus } = require('./commands/auth');
+const { handleProfile, PROFILE_USAGE } = require('./commands/profile');
 const { handleTimetable } = require('./commands/timetable');
 const { handleJw, JW_USAGE } = require('./commands/jw');
 const { handleCard } = require('./commands/card');
@@ -36,6 +38,15 @@ function parseArgs(argv) {
     }
     if (arg === '-d') {
       flags.background = true;
+      continue;
+    }
+    if (arg === '-p') {
+      const next = argv[i + 1];
+      if (next === undefined || next.charAt(0) === '-') {
+        throw new CUCError(CODES.INVALID_PARAM, '选项 -p 缺少值');
+      }
+      flags.profile = next;
+      i++;
       continue;
     }
     if (arg.indexOf('--') === 0) {
@@ -76,6 +87,9 @@ function helpText() {
     '                                 密码登录（新设备可能触发滑块/二次验证，建议优先扫码或 --web）',
     '  cuc logout                     清除本地会话',
     '  cuc status                     查看登录状态',
+    '',
+    '多用户配置',
+    ...PROFILE_USAGE,
     '',
     '课表',
     '  cuc tt current                 当前学期、教学周、学生信息',
@@ -147,6 +161,7 @@ function helpText() {
     ...MCP_USAGE,
     '',
     '通用选项',
+    '  -p, --profile <名称>           指定本次命令使用的用户配置（默认当前激活配置）',
     '  --json                         输出 JSON（个人身份字段默认脱敏）',
     '  --no-color                     关闭颜色',
     '  --show-pii                     在本地终端显示脱敏字段原文（HTTP/MCP 不生效）',
@@ -155,6 +170,7 @@ function helpText() {
     '',
     '环境变量',
     '  CUC_CLI_HOME   配置与会话目录（默认 ~/.cuc-cli）',
+    '  CUC_PROFILE    指定默认使用的用户配置名',
     '  CUC_USERNAME   登录用户名',
     '  CUC_PASSWORD   密码（非交互环境）',
     '  CUC_BROWSER    浏览器可执行文件路径',
@@ -171,6 +187,8 @@ const COMMANDS = {
   login: function (positionals, flags) { return handleLogin(flags); },
   logout: function () { return handleLogout(); },
   status: function (positionals, flags) { return handleStatus(flags); },
+  profile: function (positionals, flags) { return handleProfile(positionals, flags); },
+  profiles: function (positionals, flags) { return handleProfile(positionals, flags); },
   tt: function (positionals, flags) { return handleTimetable(positionals, flags); },
   timetable: function (positionals, flags) { return handleTimetable(positionals, flags); },
   jw: function (positionals, flags) { return handleJw(positionals, flags); },
@@ -212,7 +230,15 @@ async function dispatch(parsed) {
   }
 
   const handler = COMMANDS[positionals[0]];
-  if (handler) return handler(positionals, flags);
+  if (handler) {
+    if (flags.profile !== undefined) {
+      store.validateProfileName(flags.profile);
+      return store.runWithProfile(flags.profile, function () {
+        return handler(positionals, flags);
+      });
+    }
+    return handler(positionals, flags);
+  }
 
   throw new CUCError(CODES.INVALID_PARAM, '未知命令：' + positionals[0] + '。运行 cuc --help 查看用法');
 }

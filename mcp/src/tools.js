@@ -3,6 +3,8 @@
 const VERSION = require('../package.json').version;
 
 const FLAG_PATTERN = /^[a-z][a-z0-9-]*$/;
+const TASK_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+const PROFILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 function invalidArg(message) {
   const error = new Error(message);
@@ -94,7 +96,17 @@ const PARAMS = {
     enum: ['all', 'reservations', 'breach', 'black'],
     flag: 'type',
     description: '空间记录类型：全部 / 预约记录 / 违约 / 黑名单'
-  }
+  },
+  taskId: { type: 'string', description: '认证任务 ID（由 login / mail-auth / net-start 返回）' },
+  wait: { type: 'boolean', description: '是否长轮询等待扫码状态变化（默认 true）' },
+  timeout: { type: 'integer', minimum: 1000, maximum: 55000, description: '长轮询单次等待毫秒数（默认 25000）' },
+  code: { type: 'string', description: '6 位邮箱短信验证码' },
+  username: { type: 'string', description: '校园网账号/学工号（可选，默认使用本地配置）' },
+  password: { type: 'string', description: '校园网密码（仅通过 POST 请求体提交；如不愿在对话中输入密码可在本机运行 cuc net login --web）' },
+  verifyCode: { type: 'string', description: '校园网图形验证码' },
+  smsCode: { type: 'string', description: '校园网短信验证码' },
+  profile: { type: 'string', description: '指定用户配置文件名（可选，默认使用当前激活配置）' },
+  name: { type: 'string', description: '用户配置文件名（字母、数字、下划线或连字符，1-64 位）' }
 };
 
 const TOOLS = [
@@ -102,6 +114,39 @@ const TOOLS = [
     name: 'cuc_status',
     description: '检查统一认证与课表、教务、校园卡、活动平台、消息中心、访客门户的会话是否有效；只返回会话可用性，不返回登录用户名。',
     path: ['status']
+  },
+  {
+    name: 'cuc_auth',
+    description: '统一认证及独立子站点认证与注销。主统一认证：login（微信扫码，返回二维码与 taskId）、poll（长轮询扫码结果，需要 taskId，可选 wait、timeout）、cancel（取消扫码，需要 taskId）、logout（退出统一认证）；馆藏 OPAC：opac-auth、opac-logout；校内邮箱：mail-auth（先试统一认证直连，若需短信则发送验证码并返回 taskId）、mail-sms（需要 taskId 与 code）、mail-logout；校园网：net-start（返回图形验证码与 taskId）、net-submit（需要 taskId、password、verifyCode，可选 username）、net-sms（需要 taskId 与 smsCode）、net-cancel（需要 taskId）、net-logout。',
+    auth: true,
+    actions: {
+      login: {},
+      poll: { taskId: true, wait: 'wait', timeout: 'timeout' },
+      cancel: { taskId: true },
+      logout: {},
+      'opac-auth': {},
+      'opac-logout': {},
+      'mail-auth': {},
+      'mail-sms': { taskId: true, code: true },
+      'mail-logout': {},
+      'net-start': {},
+      'net-submit': { taskId: true, username: 'username', password: true, verifyCode: true },
+      'net-sms': { taskId: true, smsCode: true },
+      'net-cancel': { taskId: true },
+      'net-logout': {}
+    }
+  },
+  {
+    name: 'cuc_profile',
+    description: '多用户配置管理。action：list（列出所有用户配置与登录态摘要）、current（查看当前激活配置）、create（创建新配置，需要 name）、use（切换默认激活配置，需要 name）、delete（删除配置，需要 name）。',
+    profileManage: true,
+    actions: {
+      list: {},
+      current: {},
+      create: { name: true },
+      use: { name: true },
+      delete: { name: true }
+    }
   },
   {
     name: 'cuc_timetable',
@@ -322,7 +367,8 @@ function buildSchema(tool) {
           type: 'object',
           description: '查询参数，键名使用 CLI 选项名，例如 {"date":"2026-10-24"}',
           additionalProperties: { type: ['string', 'number', 'boolean'] }
-        }
+        },
+        profile: PARAMS.profile
       },
       required: ['path'],
       additionalProperties: false
@@ -330,7 +376,7 @@ function buildSchema(tool) {
   }
 
   if (!tool.actions) {
-    return { type: 'object', properties: {}, additionalProperties: false };
+    return { type: 'object', properties: { profile: PARAMS.profile }, additionalProperties: false };
   }
 
   const properties = {
@@ -348,6 +394,9 @@ function buildSchema(tool) {
       properties[argName] = property;
     });
   });
+  if (!tool.profileManage) {
+    properties.profile = PARAMS.profile;
+  }
 
   return { type: 'object', properties: properties, required: ['action'], additionalProperties: false };
 }
@@ -384,11 +433,20 @@ function validateValue(name, def, value) {
   return text;
 }
 
+function validateProfileValue(value) {
+  if (typeof value !== 'string' || !PROFILE_PATTERN.test(value)) {
+    throw invalidArg('profile 格式非法（仅支持字母、数字、下划线和连字符，1-64 位，且需以字母或数字开头）');
+  }
+  return value;
+}
+
 function buildRawRequest(input) {
   if (typeof input.path !== 'string' || !/^\/[A-Za-z0-9_\/-]*$/.test(input.path) || input.path.indexOf('..') !== -1) {
     throw invalidArg('path 必须是以 / 开头的只读接口路径，例如 /tt/today');
   }
-  const extra = Object.keys(input).filter(function (key) { return key !== 'path' && key !== 'query'; });
+  const extra = Object.keys(input).filter(function (key) {
+    return key !== 'path' && key !== 'query' && key !== 'profile';
+  });
   if (extra.length) throw invalidArg('cuc_request 不支持参数：' + extra.join(', '));
 
   const query = {};
@@ -404,7 +462,100 @@ function buildRawRequest(input) {
       query[key] = value;
     });
   }
+  if (input.profile !== undefined && input.profile !== null && input.profile !== '') {
+    query.profile = validateProfileValue(input.profile);
+  }
   return { path: input.path, query: query };
+}
+
+function buildProfileRequest(action, query) {
+  if (action === 'list' || action === 'current') {
+    return { method: 'GET', path: '/profiles', query: {} };
+  }
+  const name = validateProfileValue(query.name);
+  if (action === 'create') {
+    return { method: 'POST', path: '/profiles', query: {}, body: { name: name } };
+  }
+  if (action === 'use') {
+    return { method: 'POST', path: '/profiles/use', query: {}, body: { name: name } };
+  }
+  return { method: 'DELETE', path: '/profiles/' + name, query: {} };
+}
+
+function buildAuthRequest(action, query, rawInput) {
+  if (action === 'login') {
+    return { method: 'POST', path: '/auth/login/wechat', query: {} };
+  }
+  if (action === 'logout') {
+    return { method: 'POST', path: '/auth/logout', query: {} };
+  }
+  if (action === 'opac-auth') {
+    return { method: 'POST', path: '/auth/lib/book', query: {} };
+  }
+  if (action === 'opac-logout') {
+    return { method: 'POST', path: '/auth/lib/book/logout', query: {} };
+  }
+  if (action === 'mail-auth') {
+    return { method: 'POST', path: '/auth/mail', query: {} };
+  }
+  if (action === 'mail-logout') {
+    return { method: 'POST', path: '/auth/mail/logout', query: {} };
+  }
+  if (action === 'net-start') {
+    return { method: 'POST', path: '/auth/net', query: {} };
+  }
+  if (action === 'net-logout') {
+    return { method: 'POST', path: '/auth/net/logout', query: {} };
+  }
+
+  const taskId = query.taskId;
+  if (!TASK_ID_PATTERN.test(taskId)) {
+    throw invalidArg('taskId 格式非法');
+  }
+
+  if (action === 'cancel') {
+    return { method: 'DELETE', path: '/auth/login/wechat/' + taskId, query: {} };
+  }
+  if (action === 'mail-sms') {
+    return {
+      method: 'POST',
+      path: '/auth/mail/' + taskId + '/sms',
+      query: {},
+      body: { code: query.code }
+    };
+  }
+  if (action === 'net-submit') {
+    const body = { password: query.password, verifyCode: query.verifyCode };
+    if (query.username !== undefined) body.username = query.username;
+    return {
+      method: 'POST',
+      path: '/auth/net/' + taskId + '/submit',
+      query: {},
+      body: body
+    };
+  }
+  if (action === 'net-sms') {
+    return {
+      method: 'POST',
+      path: '/auth/net/' + taskId + '/sms',
+      query: {},
+      body: { smsCode: query.smsCode }
+    };
+  }
+  if (action === 'net-cancel') {
+    return { method: 'DELETE', path: '/auth/net/' + taskId, query: {} };
+  }
+
+  const pollQuery = {};
+  if (rawInput.wait === undefined || rawInput.wait === null || rawInput.wait === '') {
+    pollQuery.wait = true;
+  } else if (query.wait) {
+    pollQuery.wait = true;
+  }
+  if (query.timeout !== undefined) {
+    pollQuery.timeout = query.timeout;
+  }
+  return { method: 'GET', path: '/auth/login/wechat/' + taskId, query: pollQuery };
 }
 
 function buildRequest(name, args) {
@@ -418,23 +569,32 @@ function buildRequest(name, args) {
 
   if (tool.raw) return buildRawRequest(input);
 
-  const path = tool.path.slice();
+  const path = (tool.auth || tool.profileManage) ? [] : tool.path.slice();
   const query = {};
 
   if (!tool.actions) {
-    if (Object.keys(input).length) throw invalidArg(tool.name + ' 不接受参数');
+    const extraKeys = Object.keys(input).filter(function (key) { return key !== 'profile'; });
+    if (extraKeys.length) throw invalidArg(tool.name + ' 不接受参数');
+    if (input.profile !== undefined && input.profile !== null && input.profile !== '') {
+      query.profile = validateProfileValue(input.profile);
+    }
     return { path: '/' + path.join('/'), query: query };
+  }
+
+  let profile = null;
+  if (!tool.profileManage && input.profile !== undefined && input.profile !== null && input.profile !== '') {
+    profile = validateProfileValue(input.profile);
   }
 
   const action = input.action;
   if (typeof action !== 'string' || !Object.prototype.hasOwnProperty.call(tool.actions, action)) {
     throw invalidArg('action 应为：' + Object.keys(tool.actions).join(' / '));
   }
-  path.push(action);
+  if (!tool.auth && !tool.profileManage) path.push(action);
 
   const spec = tool.actions[action];
   Object.keys(input).forEach(function (key) {
-    if (key === 'action') return;
+    if (key === 'action' || (!tool.profileManage && key === 'profile')) return;
     if (!Object.prototype.hasOwnProperty.call(spec, key)) {
       throw invalidArg('action=' + action + ' 不支持参数 ' + key);
     }
@@ -455,6 +615,17 @@ function buildRequest(name, args) {
     query[def.flag || argName] = normalized;
   });
 
+  if (tool.profileManage) return buildProfileRequest(action, query);
+
+  if (tool.auth) {
+    const authSpec = buildAuthRequest(action, query, input);
+    if (profile) {
+      authSpec.query = Object.assign({}, authSpec.query || {}, { profile: profile });
+    }
+    return authSpec;
+  }
+
+  if (profile) query.profile = profile;
   return { path: '/' + path.join('/'), query: query };
 }
 

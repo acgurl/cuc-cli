@@ -42,12 +42,10 @@ async function verifyInetJar(jar, origin) {
   }
 }
 
-async function loginInetWithPassword(options) {
+async function startInetLoginSession(options) {
   const opts = options || {};
   const origin = opts.origin || INET_ORIGIN;
   const notify = opts.onStatus || function () {};
-  if (!opts.username) throw new CUCError(CODES.INVALID_PARAM, '未提供用户名');
-  if (!opts.password) throw new CUCError(CODES.INVALID_PARAM, '未提供密码');
 
   const jar = new CookieJar();
   const http = new HttpClient({ jar: jar, timeout: opts.timeout || 20000 });
@@ -57,38 +55,84 @@ async function loginInetWithPassword(options) {
   const form = parseInetLoginForm(loginPage.html);
 
   const captchaResp = await http.request(new URL(form.captchaUrl, origin).href, { label: '校园网验证码' });
-  const captchaBuf = Buffer.from(await captchaResp.buffer());
-  const file = opts.captchaFile || captchaPath();
-  ensureHome();
-  fs.writeFileSync(file, captchaBuf, { mode: 0o600 });
+  const captchaBuffer = Buffer.from(await captchaResp.buffer());
+  const rawType = captchaResp.headers && typeof captchaResp.headers.get === 'function'
+    ? captchaResp.headers.get('content-type')
+    : '';
+  const captchaMimeType = (rawType ? String(rawType).split(';')[0].trim().toLowerCase() : '') || 'image/png';
 
-  let opened = false;
-  if (opts.open) {
-    const res = await openFile(file);
-    opened = !!(res && res.opened);
+  return {
+    jar: jar,
+    origin: origin,
+    form: form,
+    captchaBuffer: captchaBuffer,
+    captchaMimeType: captchaMimeType
+  };
+}
+
+async function finalizeInetLogin(session, options) {
+  const opts = options || {};
+  const origin = session.origin;
+  const http = new HttpClient({ jar: session.jar, timeout: opts.timeout || 20000 });
+
+  const submitPage = await http.request(origin + '/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Referer: origin + '/'
+    },
+    body: new URLSearchParams({
+      '_csrf-8800': session.form.csrfToken,
+      'LoginForm[username]': opts.username,
+      'LoginForm[password]': opts.encryptedPassword,
+      'LoginForm[verifyCode]': opts.verifyCode,
+      'LoginForm[smsCode]': opts.smsCode || ''
+    }).toString(),
+    label: '校园网提交登录'
+  });
+  const submitHtml = await submitPage.text();
+  if (isInetLoginPage(submitPage.url, submitHtml)) {
+    throw new CUCError(CODES.AUTH_FAILED, '校园网登录未通过，请检查账号、密码或验证码');
   }
 
-  let verifyCode;
-  if (typeof opts.onCaptcha === 'function') {
-    verifyCode = await opts.onCaptcha({ file: file, opened: opened });
-  } else {
-    notify('验证码已保存到 ' + file);
-    verifyCode = await promptText('请输入验证码：');
+  const verified = await verifyInetJar(session.jar, origin);
+  if (!verified) {
+    throw new CUCError(CODES.AUTH_FAILED, '校园网登录成功但会话校验失败');
   }
-  verifyCode = String(verifyCode || '').trim();
+  if (!opts.noSave) {
+    saveInetSession(session.jar, { source: 'password', username: opts.username });
+  }
+  return {
+    status: 'ok',
+    jar: session.jar,
+    source: 'password',
+    username: opts.username
+  };
+}
+
+async function submitInetCredentials(session, options) {
+  const opts = options || {};
+  if (!session || !session.jar || !session.form) {
+    throw new CUCError(CODES.INVALID_PARAM, '校园网登录会话无效');
+  }
+  if (!opts.username) throw new CUCError(CODES.INVALID_PARAM, '未提供用户名');
+  if (!opts.password) throw new CUCError(CODES.INVALID_PARAM, '未提供密码');
+  const verifyCode = String(opts.verifyCode || '').trim();
   if (!verifyCode) throw new CUCError(CODES.INVALID_PARAM, '未输入验证码');
 
-  const encryptedPassword = rsaPkcs1EncryptBase64(opts.password, form.publicKey);
+  const origin = session.origin;
+  const http = new HttpClient({ jar: session.jar, timeout: opts.timeout || 20000 });
+  const encryptedPassword = rsaPkcs1EncryptBase64(opts.password, session.form.publicKey);
   const validateResp = await http.request(origin + '/site/validate-user', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
       'X-Requested-With': 'XMLHttpRequest',
-      'X-CSRF-Token': form.csrfToken,
+      'X-CSRF-Token': session.form.csrfToken,
       Referer: origin + '/'
     },
     body: new URLSearchParams({
-      '_csrf-8800': form.csrfToken,
+      '_csrf-8800': session.form.csrfToken,
       'LoginForm[username]': opts.username,
       'LoginForm[password]': encryptedPassword,
       'LoginForm[verifyCode]': verifyCode
@@ -106,70 +150,122 @@ async function loginInetWithPassword(options) {
     throw new CUCError(CODES.AUTH_FAILED, (validateData && validateData.message) || '用户名、密码或验证码错误');
   }
 
-  let smsCode = '';
   if (validateData.inputSms) {
-    if (typeof opts.onSms === 'function') {
-      smsCode = await opts.onSms({ message: validateData.message || '请输入短信验证码' });
-    } else {
-      if (validateData.message) notify(validateData.message);
-      smsCode = await promptText('请输入短信验证码：');
-    }
-    smsCode = String(smsCode || '').trim();
-    if (!smsCode) throw new CUCError(CODES.INVALID_PARAM, '未输入短信验证码');
-
-    const smsResp = await http.request(origin + '/site/validate-smscode', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        'X-Requested-With': 'XMLHttpRequest',
-        'X-CSRF-Token': form.csrfToken,
-        Referer: origin + '/'
-      },
-      body: new URLSearchParams({
-        uname: opts.username,
-        code: smsCode
-      }).toString(),
-      label: '校园网短信验证'
-    });
-    let smsData;
-    try {
-      smsData = await smsResp.json();
-    } catch (error) {
-      throw new CUCError(CODES.UPSTREAM_ERROR, '校园网短信校验响应无法解析');
-    }
-    if (!smsData || !smsData.success) {
-      throw new CUCError(CODES.AUTH_FAILED, (smsData && smsData.message) || '短信验证码错误');
-    }
+    return {
+      status: 'sms_required',
+      message: validateData.message || '请输入短信验证码',
+      username: opts.username,
+      encryptedPassword: encryptedPassword,
+      verifyCode: verifyCode
+    };
   }
 
-  const submitPage = await http.request(origin + '/', {
+  return finalizeInetLogin(session, {
+    username: opts.username,
+    encryptedPassword: encryptedPassword,
+    verifyCode: verifyCode,
+    smsCode: '',
+    timeout: opts.timeout,
+    noSave: opts.noSave
+  });
+}
+
+async function submitInetSms(session, options) {
+  const opts = options || {};
+  if (!session || !session.jar || !session.form) {
+    throw new CUCError(CODES.INVALID_PARAM, '校园网登录会话无效');
+  }
+  const smsCode = String(opts.smsCode || '').trim();
+  if (!smsCode) throw new CUCError(CODES.INVALID_PARAM, '未输入短信验证码');
+
+  const origin = session.origin;
+  const http = new HttpClient({ jar: session.jar, timeout: opts.timeout || 20000 });
+  const smsResp = await http.request(origin + '/site/validate-smscode', {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      'X-Requested-With': 'XMLHttpRequest',
+      'X-CSRF-Token': session.form.csrfToken,
       Referer: origin + '/'
     },
     body: new URLSearchParams({
-      '_csrf-8800': form.csrfToken,
-      'LoginForm[username]': opts.username,
-      'LoginForm[password]': encryptedPassword,
-      'LoginForm[verifyCode]': verifyCode,
-      'LoginForm[smsCode]': smsCode
+      uname: opts.username,
+      code: smsCode
     }).toString(),
-    label: '校园网提交登录'
+    label: '校园网短信验证'
   });
-  const submitHtml = await submitPage.text();
-  if (isInetLoginPage(submitPage.url, submitHtml)) {
-    throw new CUCError(CODES.AUTH_FAILED, '校园网登录未通过，请检查账号、密码或验证码');
+  let smsData;
+  try {
+    smsData = await smsResp.json();
+  } catch (error) {
+    throw new CUCError(CODES.UPSTREAM_ERROR, '校园网短信校验响应无法解析');
+  }
+  if (!smsData || !smsData.success) {
+    throw new CUCError(CODES.AUTH_FAILED, (smsData && smsData.message) || '短信验证码错误');
   }
 
-  const verified = await verifyInetJar(jar, origin);
-  if (!verified) {
-    throw new CUCError(CODES.AUTH_FAILED, '校园网登录成功但会话校验失败');
+  return finalizeInetLogin(session, {
+    username: opts.username,
+    encryptedPassword: opts.encryptedPassword,
+    verifyCode: opts.verifyCode,
+    smsCode: smsCode,
+    timeout: opts.timeout,
+    noSave: opts.noSave
+  });
+}
+
+async function loginInetWithPassword(options) {
+  const opts = options || {};
+  const notify = opts.onStatus || function () {};
+  if (!opts.username) throw new CUCError(CODES.INVALID_PARAM, '未提供用户名');
+  if (!opts.password) throw new CUCError(CODES.INVALID_PARAM, '未提供密码');
+
+  const session = await startInetLoginSession(opts);
+  const file = opts.captchaFile || captchaPath();
+  ensureHome();
+  fs.writeFileSync(file, session.captchaBuffer, { mode: 0o600 });
+
+  let opened = false;
+  if (opts.open) {
+    const res = await openFile(file);
+    opened = !!(res && res.opened);
   }
-  if (!opts.noSave) {
-    saveInetSession(jar, { source: 'password', username: opts.username });
+
+  let verifyCode;
+  if (typeof opts.onCaptcha === 'function') {
+    verifyCode = await opts.onCaptcha({ file: file, opened: opened });
+  } else {
+    notify('验证码已保存到 ' + file);
+    verifyCode = await promptText('请输入验证码：');
   }
-  return { jar: jar, source: 'password', username: opts.username };
+
+  let result = await submitInetCredentials(session, {
+    username: opts.username,
+    password: opts.password,
+    verifyCode: verifyCode,
+    timeout: opts.timeout,
+    noSave: opts.noSave
+  });
+
+  if (result.status === 'sms_required') {
+    let smsCode;
+    if (typeof opts.onSms === 'function') {
+      smsCode = await opts.onSms({ message: result.message });
+    } else {
+      if (result.message) notify(result.message);
+      smsCode = await promptText('请输入短信验证码：');
+    }
+    result = await submitInetSms(session, {
+      username: result.username,
+      encryptedPassword: result.encryptedPassword,
+      verifyCode: result.verifyCode,
+      smsCode: smsCode,
+      timeout: opts.timeout,
+      noSave: opts.noSave
+    });
+  }
+
+  return { jar: result.jar, source: 'password', username: opts.username };
 }
 
 async function loginInetWithBrowser(options) {
@@ -199,6 +295,9 @@ async function loginInetWithBrowser(options) {
 module.exports = {
   parseInetLoginForm,
   verifyInetJar,
+  startInetLoginSession,
+  submitInetCredentials,
+  submitInetSms,
   loginInetWithPassword,
   loginInetWithBrowser
 };

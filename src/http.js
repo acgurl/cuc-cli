@@ -59,6 +59,9 @@ class HttpClient {
         if (cookie) headers.set('Cookie', cookie);
       }
 
+      const timeoutSignal = AbortSignal.timeout(opts.timeout || this.timeout);
+      const signal = opts.signal ? AbortSignal.any([timeoutSignal, opts.signal]) : timeoutSignal;
+
       let response;
       try {
         response = await fetch(currentUrl, {
@@ -66,9 +69,12 @@ class HttpClient {
           headers: headers,
           body: body,
           redirect: 'manual',
-          signal: AbortSignal.timeout(opts.timeout || this.timeout)
+          signal: signal
         });
       } catch (error) {
+        if (opts.signal && opts.signal.aborted) {
+          throw new CUCError(CODES.CANCELLED, '请求已取消');
+        }
         throw networkError(error, opts.label || '网络请求');
       }
 

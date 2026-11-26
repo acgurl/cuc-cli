@@ -85,7 +85,27 @@ test('CLI 冒烟：未登录状态与未知命令退出码', function () {
   try {
     const status = run(['status', '--json'], home);
     assert.equal(status.code, 0);
-    assert.deepEqual(JSON.parse(status.stdout), { loggedIn: false });
+    assert.deepEqual(JSON.parse(status.stdout), { loggedIn: false, profileName: 'default' });
+
+    const profileHelp = run(['profile'], home);
+    assert.equal(profileHelp.code, 0);
+    assert.match(profileHelp.stdout, /多用户配置管理命令/);
+
+    const created = run(['profile', 'create', 'alice', '--json'], home);
+    assert.equal(created.code, 0);
+    assert.deepEqual(JSON.parse(created.stdout), { created: true, name: 'alice', active: false });
+
+    const switched = run(['profile', 'use', 'alice', '--json'], home);
+    assert.equal(switched.code, 0);
+    assert.deepEqual(JSON.parse(switched.stdout), { switched: true, active: 'alice' });
+
+    const aliceStatus = run(['status', '--json'], home);
+    assert.equal(aliceStatus.code, 0);
+    assert.deepEqual(JSON.parse(aliceStatus.stdout), { loggedIn: false, profileName: 'alice' });
+
+    const overrideStatus = run(['status', '--profile', 'default', '--json'], home);
+    assert.equal(overrideStatus.code, 0);
+    assert.deepEqual(JSON.parse(overrideStatus.stdout), { loggedIn: false, profileName: 'default' });
 
     const unknown = run(['nope'], home);
     assert.equal(unknown.code, 1);

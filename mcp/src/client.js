@@ -12,6 +12,7 @@ function cancelledError() {
 function createClient(config) {
   const base = String(config.url || '').replace(/\/+$/, '');
   const timeout = config.timeout || 90000;
+  const defaultProfile = config.profile || null;
 
   return async function request(path, query, options) {
     const opts = options || {};
@@ -26,13 +27,27 @@ function createClient(config) {
       url.searchParams.set(name, String(value));
     });
 
+    const method = String(opts.method || 'GET').toUpperCase();
+    const headers = { 'X-API-Key': config.key, Accept: 'application/json' };
+    const effectiveProfile = opts.profile || defaultProfile;
+    if (effectiveProfile && !(query && query.profile)) {
+      headers['X-CUC-Profile'] = effectiveProfile;
+    }
+    let requestBody;
+    if (opts.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      requestBody = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
+    }
+
     const timeoutSignal = AbortSignal.timeout(timeout);
     const signal = opts.signal ? AbortSignal.any([timeoutSignal, opts.signal]) : timeoutSignal;
 
     let response;
     try {
       response = await fetch(url, {
-        headers: { 'X-API-Key': config.key, Accept: 'application/json' },
+        method: method,
+        headers: headers,
+        body: requestBody,
         signal: signal
       });
     } catch (error) {

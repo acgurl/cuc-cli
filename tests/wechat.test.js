@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { CookieJar } = require('../src/cookies');
 const {
   loginWithWechat,
+  fetchWechatQr,
   parseQrConnectUrl,
   parseWechatQrPage,
   parsePollResult,
@@ -224,5 +225,66 @@ test('微信扫码：未绑定统一认证时返回明确错误', async function
     });
   }, function (error) {
     return error.code === 'AUTH_FAILED' && /未绑定/.test(error.message);
+  });
+});
+
+test('微信扫码：fetchWechatQr 支持内存图片，loginWithWechat 支持 AbortSignal 取消', async function () {
+  const jar = new CookieJar();
+  const ac = new AbortController();
+
+  const fakeHttp = {
+    getPage: async function (url) { return { url: url, status: 200, html: '' }; },
+    request: async function (url, opts) {
+      if (url.includes('combinedLogin.do?type=weixin')) {
+        return makeResponse({
+          status: 302,
+          url: url,
+          headers: {
+            location: 'https://open.weixin.qq.com/connect/qrconnect?appid=wx1&redirect_uri=https://sso.cuc.edu.cn/authserver/callback&state=st1'
+          }
+        });
+      }
+      if (url.startsWith('https://open.weixin.qq.com/connect/qrconnect')) {
+        return makeResponse({ status: 200, url: url, body: '<img src="/connect/qrcode/uuid_mem"/>' });
+      }
+      if (url.startsWith('https://open.weixin.qq.com/connect/qrcode/uuid_mem')) {
+        return makeResponse({
+          status: 200,
+          url: url,
+          headers: { 'content-type': 'image/png; charset=binary' },
+          body: 'fake-png-data'
+        });
+      }
+      if (url.startsWith('https://lp.open.weixin.qq.com/connect/l/qrconnect')) {
+        assert.ok(opts.signal);
+        ac.abort();
+        const err = new Error('请求已取消');
+        err.code = 'CANCELLED';
+        throw err;
+      }
+      throw new Error('unexpected request: ' + url);
+    }
+  };
+
+  const qr = await fetchWechatQr(fakeHttp, 'https://bkjw.cuc.edu.cn/', {
+    saveImage: false,
+    includeImage: true
+  });
+  assert.equal(qr.uuid, 'uuid_mem');
+  assert.equal(qr.imageMimeType, 'image/png');
+  assert.deepEqual(qr.imageBuffer, Buffer.from('fake-png-data'));
+
+  await assert.rejects(function () {
+    return loginWithWechat({
+      jar: jar,
+      http: fakeHttp,
+      saveImage: false,
+      includeImage: true,
+      signal: ac.signal,
+      pollIntervalMs: 0,
+      sleep: async function () {}
+    });
+  }, function (error) {
+    return error.code === 'CANCELLED';
   });
 });

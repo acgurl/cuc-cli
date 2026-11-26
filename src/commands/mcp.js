@@ -15,7 +15,7 @@ const MCP_BIN = path.join(ROOT_DIR, 'mcp', 'bin', 'cuc-mcp.js');
 
 const MCP_USAGE = [
   '  cuc mcp [start] [-d|--background] [--lan] [--host HOST] [--port PORT]',
-  '          [--server-host HOST] [--server-port PORT] [--origins ORIGINS]',
+  '          [--server-host HOST] [--server-port PORT] [--origins ORIGINS] [-p|--profile 名称]',
   '                                 启动 cuc-server 与 cuc-mcp（默认前台运行，允许跨域 *）',
   '  cuc mcp stop                   停止后台运行的 MCP 服务',
   '  cuc mcp restart [选项]         重启后台 MCP 服务',
@@ -38,6 +38,7 @@ function mcpHelpText() {
     '  --server-port <端口>   cuc-server 监听端口（默认 8787）',
     '  --lan                  允许局域网访问 MCP（等价于 --host 0.0.0.0）',
     '  --origins <来源>       设置 CUC_MCP_ORIGINS（默认 * 允许所有跨域；传 "" 禁用跨域）',
+    '  -p, --profile <名称>   指定 cuc-mcp 默认使用的用户配置名（默认使用当前激活配置）',
     '  --server-key <密钥>    自定义 cuc-server 密钥（默认自动随机生成）',
     '  --mcp-key <密钥>       自定义 MCP 密钥（默认自动随机生成）',
     '  --tail <行数>          logs 模式初始显示的历史日志行数（默认 50）',
@@ -58,7 +59,7 @@ function getStateDir() {
   if (process.env.CUC_MCP_STATE_DIR) {
     return path.resolve(process.env.CUC_MCP_STATE_DIR);
   }
-  return path.join(store.homeDir(), 'mcp');
+  return path.join(store.rootDir(), 'mcp');
 }
 
 function getStateFile() {
@@ -216,6 +217,9 @@ function printFullConfig(info) {
     'CORS (Origins) : ' + corsDisplay,
     'CUC_MCP_KEY    : ' + info.mcpKey
   ];
+  if (info.profile) {
+    lines.push('默认配置       : ' + info.profile);
+  }
   if (info.logDir) {
     lines.push('日志目录       : ' + info.logDir);
   }
@@ -597,6 +601,7 @@ function handleConfig(flags) {
     serverPid: state.serverPid,
     mcpPid: state.mcpPid,
     modeLabel: '后台运行',
+    profile: state.profile || null,
     logDir: state.logDir
   });
 }
@@ -625,6 +630,7 @@ async function handleStart(flags, forceBackground) {
   const origins = Object.prototype.hasOwnProperty.call(flags, 'origins') ? String(flags.origins) : '*';
   const serverKey = flags['server-key'] || process.env.CUC_SERVER_KEY || genKey();
   const mcpKey = flags['mcp-key'] || process.env.CUC_MCP_KEY || genKey();
+  const mcpProfile = flags.profile !== undefined ? store.validateProfileName(flags.profile) : null;
 
   if (background) {
     const existing = readState();
@@ -653,6 +659,9 @@ async function handleStart(flags, forceBackground) {
     CUC_MCP_KEY: mcpKey,
     CUC_MCP_ORIGINS: origins
   };
+  if (mcpProfile) {
+    mcpEnv.CUC_PROFILE = mcpProfile;
+  }
 
   if (background) {
     const logDir = getDaemonLogDir();
@@ -696,6 +705,7 @@ async function handleStart(flags, forceBackground) {
         displayHost: displayHost,
         origins: origins,
         mcpKey: mcpKey,
+        profile: mcpProfile,
         startedAt: new Date().toISOString(),
         logDir: logDir,
         logFiles: { serverLog: serverLog, mcpLog: mcpLog }
@@ -712,6 +722,7 @@ async function handleStart(flags, forceBackground) {
         serverPid: serverChild.pid,
         mcpPid: mcpChild.pid,
         modeLabel: '后台模式',
+        profile: mcpProfile,
         logDir: logDir
       });
 
@@ -773,6 +784,7 @@ async function handleStart(flags, forceBackground) {
       serverPid: serverProc.child.pid,
       mcpPid: mcpProc.child.pid,
       modeLabel: '前台模式',
+      profile: mcpProfile,
       logDir: ''
     });
 
