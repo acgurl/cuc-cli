@@ -12,6 +12,8 @@
 | --- | --- | --- | --- |
 | 我的课程 | `cuc lms courses [--term CODE] [--page N] [--size N]` | `GET /lms/courses` | `courses` |
 | 待办列表 | `cuc lms todo [--course ID\|关键词]` | `GET /lms/todo` | `todo` |
+| 活动或考试详情 | `cuc lms activity ID [--course ID\|关键词] [--type exam]` | `GET /lms/activity/{id}` | `activity` |
+| 附件链接 | `cuc lms upload ID` | `GET /lms/upload/{id}` | `upload` |
 | 课程公告列表 | `cuc lms notices [--course ID\|关键词] [--size N]` | `GET /lms/notices` | `notices` |
 | 单条公告正文 | `cuc lms notice COURSE BULLETIN_ID` | `GET /lms/notice/{course}/{id}` 或 Query 传参 | `notice` |
 | 课程成绩 | `cuc lms scores [--course ID\|关键词]` | `GET /lms/scores` | `scores` |
@@ -38,6 +40,16 @@
 - **参数**：`--course ID|关键词`（可选，按课程过滤）。
 - **响应结构**：`{ items, total }`，按 `endTime` 升序排列。
   - `items[]`：`id`、`courseId`、`courseName`、`courseCode`、`title`、`type`（如 `homework`/`exam`）、`endTime`、`isLocked`。
+
+### `lms activity` — 待办详情
+
+- 传 `todo` 的 `id`；建议同时传 `--course`，详情接口失败时可从课程活动列表按 ID 翻页匹配（每页 100 项，最多 10 页）。考试必须传 `--type exam --course 课程ID`，按课程考试列表中的 ID 匹配，不读取试题。
+- 通用字段：`id`、`courseId`、`title`、`type`、`description`（纯文本）、`startTime`、`endTime`、`deadline`、`isClosed`、`scorePercentage`、`uploads`、`uploadCount`。普通活动还返回 `completionCriterion`、`submitByGroup`、`userSubmitCount`、`submitTimes`。
+- `uploads[]`：`id`、`name`、`size`（字节）、`type`、`allowDownload`。截止时间优先看 `deadline`，并非所有活动都可以提交。
+
+### `lms upload` — 附件临时链接
+
+只对允许下载的附件使用 `uploads[].id`（不是待办 ID）。返回 `{ id, url }`，仅解析 HTTPS 跳转，不代理文件。链接可能带签名，勿公开或长期保存；过期后重新查询。
 
 ## 3. `lms notices` — 课程公告汇总
 

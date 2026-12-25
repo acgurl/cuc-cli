@@ -532,7 +532,9 @@ function createLoginManager(options) {
     cleanupExpiringMap(netTasks);
     const profile = currentProfile();
     enforceMapLimit(netTasks, profile);
-    const session = await startInetLoginSession();
+    const ssoProbe = safeProbeSite(loadSession);
+    const ssoJar = ssoProbe.data && ssoProbe.data.jar ? ssoProbe.data.jar : null;
+    const session = await startInetLoginSession(ssoJar ? { ssoJar: ssoJar } : {});
     const taskId = crypto.randomBytes(16).toString('hex');
     const expiresAtMs = Date.now() + taskTimeoutMs;
     const expiresAt = new Date(expiresAtMs).toISOString();

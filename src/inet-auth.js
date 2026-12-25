@@ -2,14 +2,20 @@
 
 const fs = require('node:fs');
 const { HttpClient } = require('./http');
-const { CUCError, CODES } = require('./errors');
+const { CUCError, CODES, authRequired } = require('./errors');
 const { rsaPkcs1EncryptBase64 } = require('./crypto');
 const { CookieJar } = require('./cookies');
 const { ensureHome, captchaPath, saveInetSession } = require('./store');
 const { openFile, promptText } = require('./prompt');
 const { decodeHtmlEntities } = require('./util');
 const { loginSiteWithBrowser } = require('./auth/browser');
-const { INET_ORIGIN, isInetLoginPage } = require('./inet');
+const {
+  INET_ORIGIN,
+  INET_SSO_AUTH_MESSAGE,
+  isInetGatewayAuthUrl,
+  filterInetCookies,
+  isInetLoginPage
+} = require('./inet');
 
 function parseInetLoginForm(html) {
   const csrfMatch = /<meta\s+name=["']csrf-token["']\s+content=["']([^"']+)["']/i.exec(html || '') ||
@@ -47,11 +53,16 @@ async function startInetLoginSession(options) {
   const origin = opts.origin || INET_ORIGIN;
   const notify = opts.onStatus || function () {};
 
-  const jar = new CookieJar();
+  const jar = opts.ssoJar && typeof opts.ssoJar.toJSON === 'function'
+    ? CookieJar.fromJSON(opts.ssoJar.toJSON())
+    : new CookieJar();
   const http = new HttpClient({ jar: jar, timeout: opts.timeout || 20000 });
 
   notify('正在获取校园网登录页…');
   const loginPage = await http.getPage(origin + '/', { label: '校园网登录页' });
+  if (isInetGatewayAuthUrl(loginPage.url)) {
+    throw authRequired(loginPage.url, INET_SSO_AUTH_MESSAGE);
+  }
   const form = parseInetLoginForm(loginPage.html);
 
   const captchaResp = await http.request(new URL(form.captchaUrl, origin).href, { label: '校园网验证码' });
@@ -99,12 +110,13 @@ async function finalizeInetLogin(session, options) {
   if (!verified) {
     throw new CUCError(CODES.AUTH_FAILED, '校园网登录成功但会话校验失败');
   }
+  const cleanJar = filterInetCookies(session.jar, origin);
   if (!opts.noSave) {
-    saveInetSession(session.jar, { source: 'password', username: opts.username });
+    saveInetSession(cleanJar, { source: 'password', username: opts.username });
   }
   return {
     status: 'ok',
-    jar: session.jar,
+    jar: cleanJar,
     source: 'password',
     username: opts.username
   };

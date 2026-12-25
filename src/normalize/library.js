@@ -89,21 +89,20 @@ function normalizeDatabaseDetail(raw, accessRows) {
   });
 }
 
-function newsField(raw, key) {
+function engineField(raw, key) {
   const field = raw && raw[key];
-  if (!field || field.value === undefined || field.value === null) return null;
-  return field.value;
+  return typeof field === 'object' ? field?.value ?? null : field ?? null;
 }
 
 function normalizeNewsItem(raw) {
   const row = raw || {};
-  const url = stringOrNull(newsField(row, '101')) || stringOrNull(row.url);
+  const url = stringOrNull(engineField(row, '101')) || stringOrNull(row.url);
   return {
-    title: stringOrNull(newsField(row, '102')) || stringOrNull(row.content) || '',
+    title: stringOrNull(engineField(row, '102')) || stringOrNull(row.content) || '',
     url: absoluteLibraryUrl(url),
-    account: stringOrNull(newsField(row, '103')),
-    publishedAt: formatDateTime(newsField(row, '104')),
-    cover: absoluteLibraryUrl(newsField(row, '105'))
+    account: stringOrNull(engineField(row, '103')),
+    publishedAt: formatDateTime(engineField(row, '104')),
+    cover: absoluteLibraryUrl(engineField(row, '105'))
   };
 }
 
@@ -135,6 +134,22 @@ function absoluteOpacImageUrl(value) {
 function opacBookUrl(recCtrlId) {
   if (!recCtrlId) return null;
   return OPAC_ORIGIN + '/bookInfo_' + encodeURIComponent(recCtrlId) + '.html';
+}
+
+function normalizeOpacBorrow(row) {
+  const title = textOrNull(row && row.title);
+  if (!title) return null;
+  return {
+    recCtrlId: textOrNull(row.recCtrlId),
+    title: title,
+    isbn: textOrNull(row.isn),
+    barcode: textOrNull(row.bookBarcode),
+    callNo: textOrNull(row.bookSearchNo),
+    department: textOrNull(row.depName),
+    status: textOrNull(row.statusDesc),
+    dueDate: textOrNull(row.mydate),
+    overdue: Number(row.guoqi) > 0
+  };
 }
 
 function normalizeOpacBook(raw) {
@@ -609,9 +624,11 @@ module.exports = {
   normalizeRatio,
   normalizeDatabase,
   normalizeDatabaseDetail,
+  engineField,
   normalizeNewsItem,
   normalizeLibraryStatus,
   normalizeOpacBook,
+  normalizeOpacBorrow,
   parseOpacDetailHtml,
   normalizeOpacDetail,
   minutesToHHMM,

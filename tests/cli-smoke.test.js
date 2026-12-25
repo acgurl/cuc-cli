@@ -75,6 +75,10 @@ test('CLI 冒烟：版本、总帮助与子命令帮助', function () {
     const portal = run(['portal'], home);
     assert.equal(portal.code, 0);
     assert.match(portal.stdout, /信息门户命令/);
+
+    const qrcode = run(['qrcode'], home);
+    assert.equal(qrcode.code, 0);
+    assert.match(qrcode.stdout, /校园身份二维码命令/);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

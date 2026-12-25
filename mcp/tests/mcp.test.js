@@ -11,7 +11,7 @@ test('工具列表覆盖全部命令', function () {
   const tools = listTools();
   assert.deepStrictEqual(
     tools.map(function (tool) { return tool.name; }),
-    ['cuc_status', 'cuc_auth', 'cuc_profile', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_notice', 'cuc_portal', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_library_seat', 'cuc_library_space', 'cuc_room', 'cuc_net', 'cuc_mail', 'cuc_request']
+    ['cuc_status', 'cuc_auth', 'cuc_profile', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_notice', 'cuc_portal', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_library_seat', 'cuc_library_space', 'cuc_room', 'cuc_net', 'cuc_mail', 'cuc_qrcode', 'cuc_request']
   );
 
   const expected = {
@@ -30,14 +30,15 @@ test('工具列表覆盖全部命令', function () {
     cuc_notice: ['list', 'show', 'columns'],
     cuc_portal: ['summary', 'todo', 'schedule', 'services', 'profile'],
     cuc_visitor: ['my', 'pending', 'show', 'info'],
-    cuc_lms: ['courses', 'todo', 'notices', 'notice', 'scores', 'exams', 'course', 'public'],
+    cuc_lms: ['courses', 'todo', 'activity', 'upload', 'notices', 'notice', 'scores', 'exams', 'course', 'public'],
     cuc_library: ['status', 'db', 'news'],
-    cuc_library_book: ['search', 'show'],
+    cuc_library_book: ['search', 'show', 'my', 'history'],
     cuc_library_seat: ['list', 'my'],
     cuc_library_space: ['list', 'my'],
     cuc_room: ['free', 'show'],
     cuc_net: ['status', 'devices', 'profile', 'mac', 'packages', 'suspension', 'auth-log', 'detail-log', 'pay-log'],
-    cuc_mail: ['status', 'unread', 'folders', 'list', 'show']
+    cuc_mail: ['status', 'unread', 'folders', 'list', 'show'],
+    cuc_qrcode: ['show', 'info']
   };
 
   Object.keys(expected).forEach(function (name) {
@@ -254,6 +255,22 @@ test('buildRequest 映射校内邮箱参数', function () {
   assert.throws(function () { buildRequest('cuc_mail', { action: 'show' }); }, /需要参数 id/);
 });
 
+test('buildRequest 映射校园身份二维码参数', function () {
+  assert.deepStrictEqual(
+    buildRequest('cuc_qrcode', { action: 'show' }),
+    { path: '/qrcode/show', query: {} }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_qrcode', { action: 'show', scene: '1167033975810387968' }),
+    { path: '/qrcode/show', query: { scene: '1167033975810387968' } }
+  );
+  assert.deepStrictEqual(
+    buildRequest('cuc_qrcode', { action: 'info' }),
+    { path: '/qrcode/info', query: {} }
+  );
+  assert.throws(function () { buildRequest('cuc_qrcode', { action: 'info', scene: 'x' }); }, /不支持参数/);
+});
+
 test('buildRequest 映射认证与扫码参数', function () {
   assert.deepStrictEqual(
     buildRequest('cuc_auth', { action: 'login' }),
@@ -361,9 +378,52 @@ test('initialize 回显协议版本并声明工具能力', async function () {
 test('tools/list 返回全部工具，ping 返回空结果', async function () {
   const handle = createMcp({ request: async function () { return {}; } });
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 20);
+  assert.strictEqual(list.result.tools.length, 21);
   const ping = await handle({ jsonrpc: '2.0', id: 3, method: 'ping' });
   assert.deepStrictEqual(ping.result, {});
+});
+
+test('tools/call 调用 cuc_qrcode(show) 返回二维码 image 与文本摘要，info 仅返回文本', async function () {
+  const calls = [];
+  const handle = createMcp({
+    request: async function (path, query) {
+      calls.push({ path: path, query: query });
+      if (path === '/qrcode/show') {
+        return {
+          enabled: true,
+          validTime: 15,
+          qrMimeType: 'image/png',
+          qrBase64: 'aWRxckJhc2U2NA=='
+        };
+      }
+      return { enabled: true, scenes: [{ id: '1', name: '通行·消费·就医' }] };
+    }
+  });
+
+  const showRes = await handle({
+    jsonrpc: '2.0',
+    id: 43,
+    method: 'tools/call',
+    params: { name: 'cuc_qrcode', arguments: { action: 'show', scene: '通行' } }
+  });
+  assert.strictEqual(showRes.result.content.length, 2);
+  assert.deepStrictEqual(showRes.result.content[0], { type: 'image', data: 'aWRxckJhc2U2NA==', mimeType: 'image/png' });
+  const summary = JSON.parse(showRes.result.content[1].text);
+  assert.strictEqual(summary.validTime, 15);
+  assert.strictEqual(summary.qrBase64, undefined);
+
+  const infoRes = await handle({
+    jsonrpc: '2.0',
+    id: 44,
+    method: 'tools/call',
+    params: { name: 'cuc_qrcode', arguments: { action: 'info' } }
+  });
+  assert.strictEqual(infoRes.result.content.length, 1);
+  assert.strictEqual(JSON.parse(infoRes.result.content[0].text).enabled, true);
+  assert.deepStrictEqual(calls, [
+    { path: '/qrcode/show', query: { scene: '通行' } },
+    { path: '/qrcode/info', query: {} }
+  ]);
 });
 
 test('tools/call 调用 cuc_auth(login) 返回二维码 image 与文本摘要', async function () {
@@ -750,7 +810,7 @@ test('多租户强隔离：隐藏 cuc_auth/cuc_profile/cuc_request、移除 sche
   assert.strictEqual(names.includes('cuc_auth'), false);
   assert.strictEqual(names.includes('cuc_profile'), false);
   assert.strictEqual(names.includes('cuc_request'), false);
-  assert.strictEqual(tools.length, 17);
+  assert.strictEqual(tools.length, 18);
   tools.forEach(function (tool) {
     assert.strictEqual(Object.prototype.hasOwnProperty.call(tool.inputSchema.properties, 'profile'), false);
   });
@@ -770,7 +830,7 @@ test('多租户强隔离：隐藏 cuc_auth/cuc_profile/cuc_request、移除 sche
   });
 
   const listRes = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.strictEqual(listRes.result.tools.length, 17);
+  assert.strictEqual(listRes.result.tools.length, 18);
 
   const authBlocked = await handle({
     jsonrpc: '2.0',

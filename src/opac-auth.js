@@ -7,6 +7,7 @@ const { captureSiteCookies } = require('./auth/browser');
 const { OpacClient, SEARCH_URL, AUTH_MESSAGE } = require('./library-opac');
 const { homeDir, ensureHome, loadOpacCookies, saveOpacCookies, withProfileLock } = require('./store');
 const { sleep } = require('./util');
+const { CookieJar } = require('./cookies');
 
 const LOCK_STALE_MS = 120000;
 const REFRESH_TIMEOUT_MS = 60000;
@@ -134,14 +135,28 @@ async function withOpacAutoAuth(run, options) {
     if (!opacAutoAuthEnabled()) throw error;
   }
 
+  function clientFor(jar) {
+    if (!opts.readerJar) return new OpacClient({ jar: jar });
+    // 临时组合当前 profile 的统一认证和馆藏 Cookie，不把 CAS 凭据写进 OPAC 文件。
+    const combined = new CookieJar(opts.readerJar.toJSON());
+    combined.clear('lib.cuc.edu.cn');
+    if (jar) {
+      for (const cookie of jar.toJSON()) {
+        if (cookie.domain === 'lib.cuc.edu.cn') combined.add(cookie);
+      }
+    }
+    return new OpacClient({ jar: combined });
+  }
+
   try {
-    return await run(new OpacClient({ jar: stored ? stored.jar : null }));
+    return await run(clientFor(stored ? stored.jar : null));
   } catch (error) {
     if (!isOpacAuthError(error) || !opacAutoAuthEnabled()) throw error;
     if (opts.onStatus) opts.onStatus('馆藏检索 Cookie 已失效，正在后台刷新…');
-    const refreshed = await refresh(opts);
+    const { readerJar, ...refreshOptions } = opts;
+    const refreshed = await refresh(refreshOptions);
     const jar = refreshed && refreshed.jar ? refreshed.jar : refreshed;
-    return run(new OpacClient({ jar: jar }));
+    return run(clientFor(jar));
   }
 }
 

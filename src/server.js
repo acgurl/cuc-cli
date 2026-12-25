@@ -22,7 +22,8 @@ const ALLOWED_ROOTS = new Set([
   'status', 'tt', 'timetable', 'jw', 'card', 'activity', 'act',
   'msg', 'message', 'inbox', 'notice', 'notices', 'portal',
   'visitor', 'visit', 'lms', 'lib', 'library',
-  'room', 'classroom', 'net', 'inet', 'network', 'mail', 'email'
+  'room', 'classroom', 'net', 'inet', 'network', 'mail', 'email',
+  'qrcode', 'qr', 'idcode'
 ]);
 
 // 交互式或改变身份的参数不允许从网络传入。
@@ -84,6 +85,8 @@ const INDEX = {
     'GET /visitor/my?status=pending',
     'GET /lms/courses?term=2026-1',
     'GET /lms/todo',
+    'GET /lms/activity/123?course=456',
+    'GET /lms/upload/789',
     'GET /lms/notices?size=10',
     'GET /lib/status',
     'GET /lib/seats',
@@ -95,6 +98,8 @@ const INDEX = {
     'GET /lib/news?size=10',
     'GET /lib/book/search?keyword=传播学&size=10',
     'GET /lib/book/show/01h0445426',
+    'GET /lib/book/my',
+    'GET /lib/book/history?page=1&size=10',
     'GET /room/free?date=2026-11-04&period=5-8',
     'GET /room/show?room=一教104&date=2026-11-04',
     'GET /net/status',
@@ -102,7 +107,9 @@ const INDEX = {
     'GET /net/detail-log?size=10',
     'GET /mail/unread',
     'GET /mail/list?size=10',
-    'GET /mail/show/<id>'
+    'GET /mail/show/<id>',
+    'GET /qrcode/show',
+    'GET /qrcode/info'
   ],
   note: '业务查询只读；支持 /auth/* 统一认证微信扫码、馆藏 OPAC、校内邮箱及校园网认证与注销；不支持 --show-pii；个人身份字段默认脱敏；响应为 CLI --json 的输出'
 };
@@ -334,6 +341,7 @@ function sendJson(res, status, body) {
   const text = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
     'Content-Length': Buffer.byteLength(text)
   });
   res.end(text);

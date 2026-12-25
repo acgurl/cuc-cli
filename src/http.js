@@ -96,12 +96,15 @@ class HttpClient {
             method = 'GET';
             body = undefined;
           }
-          currentUrl = new URL(location, currentUrl).href;
+          const target = new URL(location, currentUrl);
+          currentUrl = opts.redirectUrl ? opts.redirectUrl(target) : target.href;
           redirects++;
           continue;
         }
       }
 
+      // 仅解析下载跳转时不要把附件正文读入内存。
+      if (opts.discardBody && response.body) await response.body.cancel();
       return wrapResponse(response, currentUrl);
     }
   }

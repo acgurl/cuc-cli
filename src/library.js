@@ -7,6 +7,7 @@ const {
   normalizeRatio,
   normalizeDatabase,
   normalizeDatabaseDetail,
+  engineField,
   normalizeNewsItem,
   normalizeLibraryStatus
 } = require('./normalize/library');
@@ -31,16 +32,9 @@ function undefinedIfEmpty(value) {
   return text || null;
 }
 
-function moduleItem(json) {
-  const data = json && json.data && json.data.datas;
-  const rows = data && data.datas;
-  return Array.isArray(rows) && rows.length ? rows[0] : null;
-}
-
-function moduleFieldValue(item, key) {
-  const field = item && item[key];
-  if (!field || field.value === undefined || field.value === null) return null;
-  return field.value;
+function engineContainer(json) {
+  const data = json?.data;
+  return Array.isArray(data?.datas) ? data : data?.datas;
 }
 
 function numericField(json, key) {
@@ -130,8 +124,8 @@ class LibraryClient {
 
   async moduleRatio(engineId) {
     const json = await this.moduleData(engineId, { label: '图书馆实时状态' });
-    const item = moduleItem(json);
-    const ratio = normalizeRatio(moduleFieldValue(item, '1'));
+    const item = engineContainer(json)?.datas?.[0];
+    const ratio = normalizeRatio(engineField(item, '1'));
     if (!ratio) throw new CUCError(CODES.UPSTREAM_ERROR, '图书馆实时状态数据格式异常');
     return ratio;
   }
@@ -250,7 +244,7 @@ class LibraryClient {
       paging: true,
       label: '新闻资讯'
     });
-    const data = json && json.data && json.data.datas;
+    const data = engineContainer(json);
     const rows = data && Array.isArray(data.datas) ? data.datas : [];
     return {
       items: rows.map(normalizeNewsItem),

@@ -2,6 +2,8 @@
 
 把 `cuc-server` 的只读 HTTP 接口封装成 MCP 工具，供 Claude Desktop、Claude Code、Qoder、Cline 等客户端调用。
 
+如果客户端支持 Agent Skills，可配合 [cuc-campus](../skills/cuc-campus/SKILL.md) 使用。它提供按场景选工具、跨系统查询和异常处理指引，不改变 MCP 传输或权限，具体见[安装说明](../README.md#agent-skill)。
+
 支持三种传输方式：
 
 - **stdio**（默认）：由客户端拉起进程，按行收发 JSON-RPC
@@ -21,7 +23,7 @@
 CUC_SERVER_KEY="$(openssl rand -hex 24)" node bin/cuc-server.js
 ```
 
-图书馆工具 `cuc_library` 与 `cuc_library_book` 只访问公开只读接口，不需要统一认证登录；馆藏检索默认会自动无头刷新 WAF Cookie，失败时可在本机运行 `cuc lib book auth --show` 排查，其余工具仍依赖本机保存的统一认证会话。
+`cuc_library` 及 `cuc_library_book` 的 `search`、`show` 不需要统一认证登录；个人借阅 `my`、`history` 另需统一认证（每页 1–20 条）；馆藏检索默认会自动无头刷新 WAF Cookie，失败时可在本机运行 `cuc lib book auth --show` 排查，其余工具仍依赖本机保存的统一认证会话。
 
 ## stdio 模式
 
@@ -158,14 +160,15 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 | `cuc_activity` | `list` / `home` / `show` / `categories` / `my` / `favorites` / `tickets` / `calendar` | `search`、`category`、`time`、`semester`、`page`、`size`、`all`、`id`、`status`、`month`、`start`、`end` |
 | `cuc_message` | `list` / `show` / `apps` | `app`、`filter`、`search`、`page`、`size`、`all`、`id`、`msgId` |
 | `cuc_visitor` | `my` / `pending` / `show` / `info` | `status`、`keyword`、`from`、`to`、`page`、`size`、`all`、`id` |
-| `cuc_lms` | `courses` / `todo` / `notices` / `notice` / `scores` / `exams` / `course` / `public` | `term`、`course`、`page`、`size`、`all`、`id`、`search` |
+| `cuc_lms` | `courses` / `todo` / `activity` / `upload` / `notices` / `notice` / `scores` / `exams` / `course` / `public` | `term`、`course`、`type`、`page`、`size`、`all`、`id`、`search` |
 | `cuc_library` | `status` / `db` / `news` | `type`、`search`、`page`、`size`、`id` |
-| `cuc_library_book` | `search` / `show` | `keyword`、`field`、`page`、`size`、`id` |
+| `cuc_library_book` | `search` / `show` / `my` / `history` | `keyword`、`field`、`page`、`size`、`id` |
 | `cuc_library_seat` | `list` / `my` | `date`、`floor`、`type`、`page`、`size` |
 | `cuc_library_space` | `list` / `my` | `date`、`venue`、`type`、`room`、`free`、`page`、`size` |
 | `cuc_room` | `free` / `show` | `date`、`building`、`period`、`room` |
 | `cuc_net` | `status` / `devices` / `profile` / `mac` / `packages` / `suspension` / `auth-log` / `detail-log` / `pay-log` | `from`、`to`、`type`、`page`、`size`、`all` |
 | `cuc_mail` | `status` / `unread` / `folders` / `list` / `show` | `folder`、`unread`、`search`、`page`、`size`、`all`、`id` |
+| `cuc_qrcode` | `show` / `info` | `scene`（`show` 返回动态二维码图片与脱敏摘要） |
 | `cuc_request` | - | `path`、`query`（高级用法，直接调用只读接口） |
 
 所有工具返回的个人身份字段（姓名、学号、手机号、证件号、车牌等）默认脱敏；`--show-pii` / `CUC_SHOW_PII` 只在本机终端生效，MCP 与 HTTP 接口不会返回原文。`cuc_status` 只返回会话可用性，不返回登录用户名。
@@ -182,6 +185,7 @@ CUC_MCP_ORIGINS="http://localhost:5173,https://example.com" node mcp/bin/cuc-mcp
 - `cuc_card` 的 `type`：`all` / `consumption` / `recharge` / `subsidy` / `transfer`。
 - `cuc_message` 的 `filter`：`all` / `unread` / `collected`。
 - `cuc_lms` 的 `course` action 必须传 `id`；`notice` action 必须同时传 `course` 与 `id`；其余 action 的 `course` 参数是课程 ID 或名称关键词。
+- `cuc_lms` 的 `activity` 需要待办 `id`，考试还需 `type: "exam"` 和 `course`；用允许下载的 `uploads[].id` 调用 `upload` 获取临时链接，勿公开。
 - `cuc_lms` 的 `exams` 默认只返回未结束的考试，`all` 为 `true` 时包含历史考试。
 - `cuc_library` 的 `db` action 不传 `id` 时列出数据库，传 `id` 时返回详情与访问入口；`type` 可选 `all`（默认）/ `chinese` / `foreign` / `trial`。
 - `cuc_library_book` 的 `search` action 必须传 `keyword`；`field` 可选 `all`（默认）/ `title` / `author` / `publisher` / `isbn` / `subject` / `classno` / `summary` / `pubdate`；`show` action 必须传 `id`。

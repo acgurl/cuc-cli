@@ -24,6 +24,7 @@
 2. **`card bills`**：
    - `--months N`（`1`–`12`，默认 `6`）
    - `--source`：`auto`（默认，上游全 0 时自动按消费流水汇总）/ `bills` / `tx`
+   - 流水汇总会翻页拉取全部类型，按交易名、商户和金额识别消费与退款，按分累计，每月净额最低为零。分类是估算，可能与官方账单不同。
    - 返回：`{ currency: "CNY", source: "bills" | "transactions", months: [{ month, amount, count? }] }`
 3. **`card tx`**：
    - `--from` / `--to`（`YYYY-MM-DD`，默认近 7 天即 `to - 6 天` 到今天）

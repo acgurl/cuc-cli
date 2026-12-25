@@ -2,7 +2,7 @@
 
 const { HttpClient, isLoginHtml, tryParseJson, parseJsonBody } = require('./http');
 const { CUCError, CODES, authRequired } = require('./errors');
-const { isSsoUrl } = require('./util');
+const { isSsoUrl, findInPages } = require('./util');
 const { textOrNull } = require('./normalize/common');
 const {
   normalizeLmsCourse,
@@ -11,6 +11,8 @@ const {
   normalizeLmsTodo,
   normalizeLmsBulletin,
   normalizeLmsActivity,
+  normalizeLmsActivityDetail,
+  plainText,
   normalizeLmsExam,
   normalizeLmsScore,
   normalizeLmsScoreItem,
@@ -95,18 +97,19 @@ class LmsClient {
     return true;
   }
 
-  async request(path, options) {
-    const opts = options || {};
+  async withLoginRetry(run) {
     await this.ensureLogin();
     try {
-      return await this.requestOnce(path, opts);
+      return await run();
     } catch (error) {
-      if (error && error.code === CODES.AUTH_REQUIRED && !opts.authRetried) {
-        await this.ensureLogin(true);
-        return this.requestOnce(path, Object.assign({}, opts, { authRetried: true }));
-      }
-      throw error;
+      if (error.code !== CODES.AUTH_REQUIRED) throw error;
+      await this.ensureLogin(true);
+      return run();
     }
+  }
+
+  async request(path, options) {
+    return this.withLoginRetry(() => this.requestOnce(path, options));
   }
 
   async requestOnce(path, options) {
@@ -121,7 +124,7 @@ class LmsClient {
     }
     const response = await this.http.request(ORIGIN + path, init);
     const text = await response.text();
-    if (isSsoUrl(response.url) || isLoginHtml(text)) {
+    if (response.status === 401 || isSsoUrl(response.url) || isLoginHtml(text)) {
       throw authRequired(response.url || LOGIN_URL, LOGIN_MESSAGE);
     }
     if (response.status < 200 || response.status >= 300) {
@@ -220,16 +223,79 @@ class LmsClient {
     return normalizeLmsBulletin(json);
   }
 
-  async activities(courseId, options) {
+  async activity(id, options = {}) {
+    const { courseId, type } = options;
+    if (!/^[1-9]\d*$/.test(id)) throw new CUCError(CODES.INVALID_PARAM, '待办 ID 应为正整数');
+    const matches = row => row && String(row.id) === String(id);
+    if (String(type).toLowerCase() === 'exam') {
+      if (!courseId) throw new CUCError(CODES.INVALID_PARAM, '查询考试详情需要 --course');
+      const exam = (await this.examRows(courseId)).find(matches);
+      if (!exam) throw new CUCError(CODES.UPSTREAM_ERROR, '该课程未找到指定考试');
+      return { ...normalizeLmsExam(exam), courseId, deadline: textOrNull(exam.end_time),
+        description: plainText(exam.description), uploads: [], uploadCount: 0 };
+    }
+    let raw;
+    try {
+      raw = await this.request('/api/activities/' + id, { label: '畅课活动详情' });
+    } catch (error) {
+      // 部分活动仅在所属课程的活动列表可见，认证失败时不降级。
+      if (!courseId || error.code !== CODES.UPSTREAM_ERROR) throw error;
+      raw = await findInPages(async page => {
+        const items = await this.activityRows(courseId, { page, size: 100 });
+        return { items, last: items.length < 100 };
+      }, matches, { maxPages: 10 });
+      if (!raw) throw error;
+    }
+    if (!raw || (!raw.id && !raw.title) || (raw.id != null && String(raw.id) !== String(id)) ||
+        (courseId && raw.course_id != null && String(raw.course_id) !== String(courseId))) {
+      throw new CUCError(CODES.UPSTREAM_ERROR, '畅课活动详情为空或与指定课程、待办不匹配');
+    }
+    const item = normalizeLmsActivityDetail(raw, id);
+    return { ...item, courseId: item.courseId ?? courseId ?? null };
+  }
+
+  async uploadLink(id) {
+    if (!/^[1-9]\d*$/.test(id)) throw new CUCError(CODES.INVALID_PARAM, '附件 ID 应为正整数');
+    const url = await this.withLoginRetry(() => this.uploadLinkOnce('/api/uploads/' + id + '/blob'));
+    return { id, url };
+  }
+
+  async uploadLinkOnce(path) {
+    // 只读取跳转头，不让带会话的客户端访问签名链接或下载大文件。
+    const response = await this.http.request(ORIGIN + path, {
+      label: '畅课附件', follow: false, discardBody: true, headers: { Accept: '*/*' }
+    });
+    if (response.status === 401 || response.status === 403) throw authRequired(LOGIN_URL, LOGIN_MESSAGE);
+    const location = response.headers.get('location');
+    if (response.status < 300 || response.status >= 400 || !location || !URL.canParse(location, ORIGIN + path)) {
+      throw new CUCError(CODES.UPSTREAM_ERROR, '未获取到附件下载地址（HTTP ' + response.status + '）');
+    }
+    const url = new URL(location, ORIGIN + path);
+    if (isSsoUrl(url) || /\/login(?:\/|$)/.test(url.pathname)) throw authRequired(LOGIN_URL, LOGIN_MESSAGE);
+    if (url.protocol !== 'https:' || url.username || url.password) {
+      throw new CUCError(CODES.UPSTREAM_ERROR, '畅课附件下载地址不安全');
+    }
+    return url.href;
+  }
+
+  async activityRows(courseId, options) {
     const opts = options || {};
     const query = '?page=' + (opts.page || 1) + '&page_size=' + (opts.size || 100);
     const json = await this.request(coursePath(courseId, '/activities' + query), { label: '课程活动' });
-    return (json.activities || []).map(normalizeLmsActivity);
+    return json.activities || [];
+  }
+
+  async activities(courseId, options) {
+    return (await this.activityRows(courseId, options)).map(normalizeLmsActivity);
+  }
+
+  async examRows(courseId) {
+    const json = await this.request(coursePath(courseId, '/exams'), { label: '课程考试' });
+    return json.exams || [];
   }
 
   async exams(courseId) {
-    const json = await this.request(coursePath(courseId, '/exams'), { label: '课程考试' });
-    return (json.exams || []).map(normalizeLmsExam);
+    return (await this.examRows(courseId)).map(normalizeLmsExam);
   }
 
   async score(courseId) {

@@ -17,6 +17,8 @@
 | 登录 | `cuc login [选项]` | *不开放* | *不开放* |
 | 登出 | `cuc logout` | *不开放* | *不开放* |
 | 检查会话状态 | `cuc status [--json]` | `GET /status` | `cuc_status` |
+| 获取身份二维码 | `cuc qrcode show [--scene ID\|名称] [--open]` | `GET /qrcode/show` | `cuc_qrcode` (`action="show"`) |
+| 查看二维码元数据 | `cuc qrcode info` | `GET /qrcode/info` | `cuc_qrcode` (`action="info"`) |
 
 ---
 
@@ -98,3 +100,45 @@ MCP 调用：
 | `visitor` | boolean | 访客门户（`apps` JWT）是否可用 |
 | `profile` | object \| null | 课表可用时返回：`studentId`、`name`、`college`、`major`、`className`（`studentId` 与 `name` 默认脱敏） |
 | `errors` | object | 各站点探活失败时的错误消息映射 |
+
+---
+
+## `qrcode` — 校园身份二维码
+
+- **上游系统**：`https://sso.cuc.edu.cn/authserver/identityQrCode/getExIdentityQrCode.do`（复用 `session.json` 统一认证会话）
+- **命令别名**：`cuc qr`、`cuc idcode`
+
+### 子命令与参数
+
+| 子命令 | CLI 用法 | HTTP 路由 | MCP `cuc_qrcode` `action` |
+| --- | --- | --- | --- |
+| 获取动态二维码 | `cuc qrcode show [--scene ID\|名称] [--open]` | `GET /qrcode/show[?scene=...]` | `show` |
+| 查看元数据与场景 | `cuc qrcode info`（别名 `scenes`） | `GET /qrcode/info` | `info` |
+
+- `scene` / `--scene`（也支持作为 `cuc qrcode show` 的位置参数）：指定场景 ID（如 `1167033975810387968`）、场景名称或描述关键词；不传时默认选择首个启用场景（`status === 1`）。
+- `--open`（仅本机 CLI 终端模式有效，HTTP / MCP 禁用）：将 PNG 原图保存至 `<CUC_CLI_HOME>/identity-qrcode.png`（权限 `0600`）并调用系统看图软件打开。
+- 终端输出时默认解码 PNG 并直接渲染字符二维码矩阵。
+
+### 响应字段（`--json` / HTTP / MCP）
+
+**`qrcode info`** 返回结构：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `enabled` | boolean | 校园身份二维码功能是否启用 |
+| `user` | object | `{ name, studentId, category, org, sex }`（`name` 与 `studentId` 默认脱敏；`sex` 为 `"male"` \| `"female"` \| `null`） |
+| `scenes` | array | 可用场景列表：`[{ id, name, type, description, descriptions, status }]` |
+| `helpDesc` | string \| null | 帮助说明文案 |
+| `configDesc` | string \| null | 用途提示文案 |
+| `usageLogEnabled` | boolean | 上游使用记录功能是否启用 |
+
+**`qrcode show`** 在上述字段基础上额外包含：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `scene` | object | 本次生成所使用的场景对象 |
+| `validTime` | number \| null | 二维码有效时长（秒，上游通常为 `15`） |
+| `generatedAt` | string | 生成时间（ISO 8601） |
+| `expiresAt` | string \| null | 预计过期时间（ISO 8601，`generatedAt + validTime * 1000`） |
+| `qrMimeType` | string | 图片 MIME 类型（如 `"image/png"`） |
+| `qrBase64` | string | PNG 图片的 Base64 编码（无 `data:` 前缀；MCP `cuc_qrcode(action="show")` 会将其拆分为独立的 `image` 内容块返回，文本摘要中省略该字段） |

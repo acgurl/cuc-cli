@@ -7,7 +7,7 @@
 | 子模块 | 上游系统 | 认证与会话 |
 | --- | --- | --- |
 | 馆情 / 数据库 / 新闻 | `https://ilib.cuc.edu.cn`（超星智慧图书馆门户） | 公开只读接口，**无需登录** |
-| 馆藏检索（`book`） | `https://lib.cuc.edu.cn`（汇文 OPAC） | 独立 WAF Cookie（`opac.json`），失效时默认无头自动刷新（`CUC_OPAC_AUTO_AUTH=0` 可关闭） |
+| 馆藏与借阅（`book`） | `https://lib.cuc.edu.cn`（汇文 OPAC） | 独立 WAF Cookie（`opac.json`），失效时默认无头自动刷新（`CUC_OPAC_AUTO_AUTH=0` 可关闭）；个人借阅另需统一认证 |
 | 座位预约（`seats` / `seat`） | `https://wxlib.cuc.edu.cn/jsq` | 复用统一认证 `session.json`，自动换票 `libSeat` token + HMAC-SHA256 签名 |
 | 空间预约（`spaces` / `space`） | `https://rc.cuc.edu.cn/spa` | 复用统一认证 `session.json`，自动换票 `libSpace` token |
 
@@ -22,6 +22,8 @@
 | 馆藏人机验证 | `cuc lib book auth [--show] [--keep]` | *不开放（403）* | *不开放* |
 | 馆藏检索 | `cuc lib book search KEYWORD [--field ...] [--page N] [--size N]` | `GET /lib/book/search` | `cuc_library_book` / `search` |
 | 书目与馆藏详情 | `cuc lib book show ID` | `GET /lib/book/show/{id}` | `cuc_library_book` / `show` |
+| 当前借阅 | `cuc lib book my [--page N] [--size N]` | `GET /lib/book/my` | `cuc_library_book` / `my` |
+| 借阅历史 | `cuc lib book history [--page N] [--size N]` | `GET /lib/book/history` | `cuc_library_book` / `history` |
 | 座位实时空座 | `cuc lib seats [--date YYYY-MM-DD] [--floor FLOOR]` | `GET /lib/seats` 或 `/lib/seats/list` | `cuc_library_seat` / `list` |
 | 本人座位记录 | `cuc lib seats my [--type all\|current\|history\|breach] [--page N] [--size N]` | `GET /lib/seats/my` | `cuc_library_seat` / `my` |
 | 空间可预约时段 | `cuc lib spaces [--date YYYY-MM-DD] [--venue NAME\|all] [--type TEXT] [--room TEXT] [--free]` | `GET /lib/spaces` 或 `/lib/spaces/list` | `cuc_library_space` / `list` |
@@ -76,6 +78,12 @@
 
 - **参数**：`id`（必填，`recCtrlId`，如 `01h0445426`，仅限字母与数字）。
 - **响应结构**：`recCtrlId`、`title`、`authors`、`responsibility`、`isbn`、`price`、`publication`、`publisher`、`year`、`physical`、`series`、`notes`、`summary`、`classNo`、`subjects`、`borrowCount`、`favoriteCount`、`cover`、`holdings`（`[{ branch, department, barcode, callNo, loginNo, volume, status }]`）、`borrowTrend`（`[{ year, count }]`）、`url`、`warnings`。
+
+### 4. `lib book my` / `lib book history` — 个人借阅
+
+- **认证**：两项均需当前 profile 的统一认证和 OPAC 验证。统一认证失效时先 `cuc login --web`；遇到人机验证可运行 `cuc lib book auth --show`。仅查询，不续借。
+- **分页**：`--page` 1–999，默认 1；`--size` 1–20，默认 10。按上游顺序返回 `{ page, totalPages, total, items }`。
+- **记录**：`recCtrlId`（可接 `book show`）、`title`、`isbn`、`barcode`、`callNo`、`department`、`status`、`dueDate`、`overdue`。日期为上游原值，逾期标记取自上游，不根据历史记录的日期重新推断。
 
 ---
 
