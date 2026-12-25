@@ -1,11 +1,13 @@
 'use strict';
 
-const { HttpClient, parseJsonBody, tryParseJson } = require('./http');
-const { CUCError, CODES } = require('./errors');
+const { HttpClient, isLoginHtml, parseJsonBody, tryParseJson } = require('./http');
+const { CUCError, CODES, authRequired } = require('./errors');
+const { isSsoUrl } = require('./util');
 const { numberOrNull } = require('./normalize/common');
 const {
   OPAC_ORIGIN,
   normalizeOpacBook,
+  normalizeOpacBorrow,
   parseOpacDetailHtml,
   normalizeOpacDetail
 } = require('./normalize/library');
@@ -32,7 +34,23 @@ function opacAuthRequired() {
 }
 
 function looksLikeChallenge(text) {
-  return /wengine-auth\/human-detect|真人检测中|自动检测请求|lds-roller/.test(String(text || ''));
+  return /wengine-auth\/|真人检测中|自动检测请求|lds-roller/i.test(String(text || ''));
+}
+
+function readerRedirect(target) {
+  // CAS 注册的 service 是 http，实际票据只允许经 HTTPS 交给图书馆。
+  if (target.protocol === 'http:' && target.hostname === 'lib.cuc.edu.cn') target.protocol = 'https:';
+  if (![OPAC_ORIGIN, 'https://sso.cuc.edu.cn'].includes(target.origin) || target.username || target.password) {
+    throw new CUCError(CODES.UPSTREAM_ERROR, '图书馆读者登录跳转到了未知地址');
+  }
+  return target.href;
+}
+
+function checkReaderSession(url, text) {
+  if (isSsoUrl(url) || /\/reAuthCheck\//i.test(url) || isLoginHtml(text)) {
+    throw authRequired(null, '图书馆读者登录需要有效的统一认证，请运行 cuc login 或 cuc login --web');
+  }
+  if (looksLikeChallenge(text)) throw opacAuthRequired();
 }
 
 class OpacClient {
@@ -41,14 +59,14 @@ class OpacClient {
     this.http = opts.http || new HttpClient({ jar: opts.jar || null, timeout: opts.timeout });
   }
 
-  async requestJson(path, params, label, method) {
-    const usePost = (method || (params ? 'POST' : 'GET')).toUpperCase() === 'POST';
+  async requestJson(path, params, label, readerPage) {
     const headers = {
       Accept: 'application/json, text/plain, */*',
-      Referer: SEARCH_PAGE
+      Referer: readerPage || SEARCH_PAGE
     };
     const init = { headers: headers, label: label };
-    if (usePost) {
+    if (readerPage) init.redirectUrl = readerRedirect;
+    if (params) {
       headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
       headers['X-Requested-With'] = 'XMLHttpRequest';
       init.method = 'POST';
@@ -56,6 +74,7 @@ class OpacClient {
     }
     const response = await this.http.request(OPAC_ORIGIN + path, init);
     const text = await response.text();
+    if (readerPage) checkReaderSession(response.url, text);
     if (looksLikeChallenge(text) || response.status === 401 || response.status === 403) {
       throw opacAuthRequired();
     }
@@ -64,9 +83,11 @@ class OpacClient {
       const message = failure && (failure.message || (failure.result && failure.result.msg));
       throw new CUCError(CODES.UPSTREAM_ERROR, message || (label + '返回 HTTP ' + response.status));
     }
+    if (readerPage && /^\s*</.test(text)) throw opacAuthRequired();
     const json = parseJsonBody(text, { label: label });
-    if (!json.result || Number(json.result.code) !== 0) {
-      const message = json.result && json.result.msg ? json.result.msg : (label + '返回异常结果');
+    if (!json?.result || ![0, '0'].includes(json.result.code)) {
+      if (readerPage && json?.result) throw opacAuthRequired();
+      const message = json?.result?.msg || (label + '返回异常结果');
       throw new CUCError(CODES.UPSTREAM_ERROR, message);
     }
     return json;
@@ -117,12 +138,33 @@ class OpacClient {
     };
   }
 
+  async borrowPage({ history = false, page = 1, size = 10 } = {}) {
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1 || size > 20) {
+      throw new CUCError(CODES.INVALID_PARAM, '借阅页码须为正整数，每页 1-20 条');
+    }
+    const login = await this.http.getPage(OPAC_ORIGIN + '/caslogin.html', {
+      headers: { Referer: OPAC_ORIGIN + '/' }, label: '图书馆读者登录', redirectUrl: readerRedirect
+    });
+    checkReaderSession(login.url, login.html);
+    if (login.status !== 200 || new URL(login.url).origin !== OPAC_ORIGIN) {
+      throw new CUCError(CODES.UPSTREAM_ERROR, '图书馆读者登录失败（HTTP ' + login.status + '）');
+    }
+    const path = history ? '/reader-history' : '/reader-borrowinfo';
+    const params = new URLSearchParams({ pageNo: String(page), pageSize: String(size) });
+    const json = await this.requestJson(path + '.json', params, history ? '借阅历史' : '我的借阅', OPAC_ORIGIN + path + '.html');
+    return {
+      items: (Array.isArray(json.data) ? json.data : []).map(normalizeOpacBorrow).filter(Boolean),
+      total: numberOrNull(json.total) || 0,
+      page: numberOrNull(json.pageNo) || page,
+      totalPages: Math.max(0, numberOrNull(json.totalPage) || 0)
+    };
+  }
+
   async borrowTrend(id) {
     const json = await this.requestJson(
       '/bookBorrow.json?bookid=' + encodeURIComponent(id),
       null,
-      '借阅趋势',
-      'GET'
+      '借阅趋势'
     );
     return Array.isArray(json.data) ? json.data : [];
   }

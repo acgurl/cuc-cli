@@ -454,6 +454,10 @@ function qrCodePath() {
   return path.join(homeDir(), 'qrcode.jpg');
 }
 
+function identityQrCodePath() {
+  return path.join(homeDir(), 'identity-qrcode.png');
+}
+
 function createProfile(name) {
   const valid = validateProfileName(name);
   if (valid === DEFAULT_PROFILE || profileExists(valid)) {
@@ -614,5 +618,6 @@ module.exports = {
   loadConfig,
   saveConfig,
   captchaPath,
-  qrCodePath
+  qrCodePath,
+  identityQrCodePath
 };

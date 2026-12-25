@@ -186,13 +186,13 @@ function createMcp(options) {
         requestOptions.profile = ctx.profile;
       }
       const data = await request(spec.path, spec.query, requestOptions);
-      if (name === 'cuc_auth' && data) {
+      if ((name === 'cuc_auth' || name === 'cuc_qrcode') && data) {
         if (typeof data.qrBase64 === 'string' && data.qrBase64) {
           const summary = Object.assign({}, data);
           delete summary.qrBase64;
           return {
             content: [
-              { type: 'image', data: data.qrBase64, mimeType: data.qrMimeType || 'image/jpeg' },
+              { type: 'image', data: data.qrBase64, mimeType: data.qrMimeType || (name === 'cuc_qrcode' ? 'image/png' : 'image/jpeg') },
               { type: 'text', text: JSON.stringify(summary, null, 2) }
             ]
           };

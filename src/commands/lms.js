@@ -6,7 +6,7 @@ const { loadSession } = require('../store');
 const { requireSession } = require('../auth/session');
 const { LmsClient, isActiveExam } = require('../lms');
 const { mapLimit } = require('../util');
-const { parseIntegerFlag, jarClientFor, pickSubcommand } = require('./helpers');
+const { parseIntegerFlag, jarClientFor, pickSubcommand, requireId } = require('./helpers');
 
 const CONCURRENCY = 4;
 
@@ -34,6 +34,8 @@ const TIME_FORMAT = new Intl.DateTimeFormat('zh-CN', {
 const LMS_USAGE = [
   '  cuc lms courses [--term CODE] [--page N] [--size N]',
   '  cuc lms todo [--course ID|关键词]',
+  '  cuc lms activity ID [--course ID|关键词] [--type exam]',
+  '  cuc lms upload ID',
   '  cuc lms notices [--course ID|关键词] [--size N]',
   '  cuc lms notice COURSE BULLETIN_ID',
   '  cuc lms scores [--course ID|关键词]',
@@ -219,11 +221,37 @@ async function todoList(client, flags) {
   if (flags.json) return Out.printJson({ items: items, total: items.length });
   Out.printTitle('待办 · ' + items.length + ' 项');
   Out.printTable(
-    ['截止', '课程', '类型', '标题'],
+    ['ID', '截止', '课程 ID', '课程', '类型', '标题'],
     items.map(function (item) {
-      return [formatWhen(item.endTime), item.courseName, typeLabel(item.type), item.title];
+      return [String(item.id), formatWhen(item.endTime), String(item.courseId), item.courseName, typeLabel(item.type), item.title];
     })
   );
+}
+
+async function activityDetail(client, flags, positionals) {
+  const id = requireId(positionals, flags, '用法：cuc lms activity ID [--course 课程] [--type exam]', /^[1-9]\d*$/);
+  const courseId = await resolveCourse(client, flags.course);
+  const item = await client.activity(id, { courseId, type: flags.type });
+  if (flags.json) return Out.printJson(item);
+  Out.printTitle(item.title || '畅课活动');
+  Out.printKeyValues([
+    ['类型', typeLabel(item.type)], ['开始', formatWhen(item.startTime)], ['截止', formatWhen(item.deadline)],
+    ['完成条件', item.completionCriterion || '-'], ['已提交次数', String(item.userSubmitCount ?? '-')],
+    ['提交次数限制', String(item.submitTimes ?? '-')]
+  ]);
+  process.stdout.write('\n' + (item.description || '（无正文）') + '\n');
+  if (item.uploads.length) {
+    Out.printTable(['附件 ID', '名称', '大小（字节）', '允许下载'], item.uploads.map(file => [
+      String(file.id), file.name, String(file.size ?? '-'), file.allowDownload ? '是' : '否'
+    ]));
+  }
+}
+
+async function uploadLink(client, flags, positionals) {
+  const id = requireId(positionals, flags, '用法：cuc lms upload 附件ID', /^[1-9]\d*$/);
+  const data = await client.uploadLink(id);
+  if (flags.json) return Out.printJson(data);
+  process.stdout.write(data.url + '\n');
 }
 
 async function notices(client, flags) {
@@ -375,9 +403,9 @@ async function exams(client, flags) {
   if (flags.json) return Out.printJson({ items: all, total: all.length });
   Out.printTitle('考试 · ' + all.length + ' 场');
   Out.printTable(
-    ['开始', '结束', '课程', '考试', '状态'],
+    ['ID', '开始', '结束', '课程 ID', '课程', '考试', '状态'],
     all.map(function (item) {
-      return [formatWhen(item.startTime), formatWhen(item.endTime), item.courseName, item.title, examStatus(item, now)];
+      return [String(item.id), formatWhen(item.startTime), formatWhen(item.endTime), String(item.courseId), item.courseName, item.title, examStatus(item, now)];
     })
   );
 }
@@ -467,9 +495,9 @@ function printModuleTable(modules) {
 function printActivityTable(items) {
   Out.printSection('活动');
   Out.printTable(
-    ['类型', '标题', '截止', '状态'],
+    ['ID', '类型', '标题', '截止', '状态'],
     items.map(function (item) {
-      return [typeLabel(item.type), item.title, formatWhen(item.deadline), item.isClosed ? '已结束' : '进行中'];
+      return [String(item.id), typeLabel(item.type), item.title, formatWhen(item.deadline), item.isClosed ? '已结束' : '进行中'];
     })
   );
 }
@@ -487,9 +515,9 @@ function printExamTable(examsList) {
   Out.printSection('考试');
   const sorted = examsList.slice().sort(byStartTime);
   Out.printTable(
-    ['开始', '结束', '考试', '状态'],
+    ['ID', '开始', '结束', '考试', '状态'],
     sorted.map(function (item) {
-      return [formatWhen(item.startTime), formatWhen(item.endTime), item.title, examStatus(item)];
+      return [String(item.id), formatWhen(item.startTime), formatWhen(item.endTime), item.title, examStatus(item)];
     })
   );
 }
@@ -549,6 +577,8 @@ async function publicCourses(flags) {
 const SUBCOMMANDS = {
   courses: courseList,
   todo: todoList,
+  activity: activityDetail,
+  upload: uploadLink,
   notices: notices,
   notice: noticeDetail,
   scores: scores,

@@ -25,8 +25,8 @@ const {
   parseInetDetailLog,
   parseInetPayLog
 } = require('../src/normalize/inet');
-const { InetClient } = require('../src/inet');
-const { loginInetWithPassword } = require('../src/inet-auth');
+const { InetClient, filterInetCookies } = require('../src/inet');
+const { startInetLoginSession, loginInetWithPassword } = require('../src/inet-auth');
 const { resolveNetLoginMode } = require('../src/commands/net');
 
 const HOME_HTML = `
@@ -546,4 +546,171 @@ test('校园网登录模式路由', function () {
   assert.throws(function () {
     resolveNetLoginMode({ web: true, password: true }, {});
   }, /登录方式选项冲突/);
+});
+
+test('校外网关重定向：需先绑定统一认证，携带 ssoJar 可穿过网关并过滤掉 sso.cuc.edu.cn Cookie', async function () {
+  const { publicKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 1024,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  });
+
+  await withTempHome(async function () {
+    await withHttpServer(async function (req, res) {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      const cookie = req.headers.cookie || '';
+
+      if (req.method === 'GET' && url.pathname === '/') {
+        if (cookie.indexOf('wengine_new_ticket=gw-ok') === -1) {
+          res.writeHead(302, { Location: '/wengine-auth/login?id=13&from=/' });
+          return res.end();
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Set-Cookie': 'PHPSESSID=srun-init; Path=/'
+        });
+        return res.end(
+          '<meta name="csrf-token" content="csrf-gw">' +
+          '<input type="hidden" id="public" value="' + publicKey + '">' +
+          '<img id="loginform-verifycode-image" src="/site/captcha?v=1">'
+        );
+      }
+      if (req.method === 'GET' && url.pathname === '/wengine-auth/login') {
+        if (url.searchParams.get('ticket') === 'ST-OK') {
+          res.writeHead(302, {
+            Location: '/',
+            'Set-Cookie': 'wengine_new_ticket=gw-ok; Path=/; HttpOnly'
+          });
+          return res.end();
+        }
+        res.writeHead(302, { Location: '/wengine-auth/sso-login?service=/wengine-auth/login' });
+        return res.end();
+      }
+      if (req.method === 'GET' && url.pathname === '/wengine-auth/sso-login') {
+        if (cookie.indexOf('CASTGC=TGT-LOCAL') !== -1) {
+          res.writeHead(302, { Location: '/wengine-auth/login?ticket=ST-OK' });
+          return res.end();
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end('<html><title>统一身份认证平台</title></html>');
+      }
+      if (req.method === 'GET' && url.pathname === '/site/captcha') {
+        res.writeHead(200, { 'Content-Type': 'image/png' });
+        return res.end(Buffer.from('fakepng'));
+      }
+      if (req.method === 'POST' && url.pathname === '/site/validate-user') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ success: true, inputSms: false }));
+      }
+      if (req.method === 'POST' && url.pathname === '/') {
+        res.writeHead(302, {
+          Location: '/home',
+          'Set-Cookie': 'PHPSESSID=srun-authed; Path=/'
+        });
+        return res.end();
+      }
+      if (req.method === 'GET' && url.pathname === '/home') {
+        if (cookie.indexOf('wengine_new_ticket=gw-ok') === -1) {
+          res.writeHead(302, { Location: '/wengine-auth/login?id=13&from=/home' });
+          return res.end();
+        }
+        if (cookie.indexOf('PHPSESSID=srun-authed') !== -1) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          return res.end(HOME_HTML);
+        }
+        res.writeHead(302, { Location: '/login' });
+        return res.end();
+      }
+      res.writeHead(404);
+      res.end();
+    }, async function (origin) {
+      await assert.rejects(startInetLoginSession({ origin: origin }), function (err) {
+        return err instanceof CUCError && err.code === CODES.AUTH_REQUIRED && /统一认证/.test(err.message);
+      });
+
+      const ssoJar = new CookieJar();
+      ssoJar.setCookie('CASTGC=TGT-LOCAL; Path=/wengine-auth', origin + '/wengine-auth/sso-login');
+      ssoJar.setCookie('CASTGC=TGT-REAL; Domain=sso.cuc.edu.cn; Path=/authserver', 'https://sso.cuc.edu.cn/authserver/login');
+
+      const loginRes = await loginInetWithPassword({
+        origin: origin,
+        ssoJar: ssoJar,
+        username: '209999999999',
+        password: 'pw',
+        onCaptcha: async function () { return 'ab12'; }
+      });
+      assert.equal(loginRes.status || 'ok', 'ok');
+
+      const saved = store.loadInetSession();
+      assert.equal(saved.jar.has('sso.cuc.edu.cn'), false);
+      assert.ok(saved.jar.headerFor(origin + '/home').indexOf('PHPSESSID=srun-authed') !== -1);
+      assert.ok(saved.jar.headerFor(origin + '/home').indexOf('wengine_new_ticket=gw-ok') !== -1);
+    });
+  });
+
+  const mixedJar = new CookieJar();
+  mixedJar.setCookie('CASTGC=TGT-1; Domain=sso.cuc.edu.cn; Path=/authserver', 'https://sso.cuc.edu.cn/authserver/login');
+  mixedJar.setCookie('PHPSESSID=inet-1; Path=/', 'https://inet.cuc.edu.cn/');
+  mixedJar.setCookie('wengine_new_ticket=gw-1; Path=/', 'https://ng1.cuc.edu.cn/wengine-auth/login');
+  mixedJar.setCookie('CUC_SHARED=1; Domain=.cuc.edu.cn; Path=/', 'https://i.cuc.edu.cn/');
+  mixedJar.setCookie('OTHER=1; Path=/', 'https://bkjw.cuc.edu.cn/');
+
+  const filtered = filterInetCookies(mixedJar, 'https://inet.cuc.edu.cn');
+  assert.equal(filtered.has('sso.cuc.edu.cn'), false);
+  assert.equal(filtered.has('bkjw.cuc.edu.cn'), false);
+  assert.equal(filtered.has('inet.cuc.edu.cn'), true);
+  assert.equal(filtered.has('ng1.cuc.edu.cn'), true);
+  assert.ok(filtered.headerFor('https://inet.cuc.edu.cn/').indexOf('CUC_SHARED=1') !== -1);
+});
+
+test('InetClient：网关 Cookie 过期时未传 ssoJar 报错，传 ssoJar 时自动续期并触发保存', async function () {
+  await withHttpServer(function (req, res) {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const cookie = req.headers.cookie || '';
+
+    if (url.pathname === '/home') {
+      if (cookie.indexOf('wengine_new_ticket=fresh-gw') === -1) {
+        res.writeHead(302, { Location: '/wengine-auth/login?id=13&from=/home' });
+        return res.end();
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(HOME_HTML);
+    }
+    if (url.pathname === '/wengine-auth/login') {
+      if (cookie.indexOf('CASTGC=TGT-LOCAL') !== -1) {
+        res.writeHead(302, {
+          Location: '/home',
+          'Set-Cookie': 'wengine_new_ticket=fresh-gw; Path=/; HttpOnly'
+        });
+        return res.end();
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<html><title>网关登录</title></html>');
+    }
+    res.writeHead(404);
+    res.end();
+  }, async function (origin) {
+    const inetJar = new CookieJar();
+    inetJar.setCookie('PHPSESSID=ok; Path=/', origin + '/');
+
+    const noSsoClient = new InetClient(inetJar, { origin: origin });
+    await assert.rejects(noSsoClient.home(), function (err) {
+      return err instanceof CUCError && err.code === CODES.AUTH_REQUIRED && /统一认证/.test(err.message);
+    });
+
+    const ssoJar = new CookieJar();
+    ssoJar.setCookie('CASTGC=TGT-LOCAL; Path=/', origin + '/');
+    let changedCount = 0;
+    const withSsoClient = new InetClient(inetJar, {
+      origin: origin,
+      ssoJar: ssoJar,
+      onJarChange: function (updatedJar) {
+        changedCount++;
+        assert.ok(updatedJar.headerFor(origin + '/home').indexOf('wengine_new_ticket=fresh-gw') !== -1);
+      }
+    });
+    const home = await withSsoClient.home();
+    assert.equal(home.account.onlineCount, 1);
+    assert.equal(changedCount, 1);
+  });
 });

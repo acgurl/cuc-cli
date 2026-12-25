@@ -140,6 +140,31 @@ function normalizeLmsActivity(raw) {
   };
 }
 
+function normalizeLmsActivityDetail(raw, id) {
+  const data = raw.data || {};
+  const uploads = (Array.isArray(raw.uploads) ? raw.uploads : [])
+    .filter(file => file && /^[1-9]\d*$/.test(file.id) && textOrNull(file.name))
+    .map(file => ({
+      id: file.id,
+      name: textOrNull(file.name),
+      size: numberOrNull(file.size),
+      type: textOrNull(file.type),
+      allowDownload: file.allow_download !== false
+    }));
+  return {
+    ...normalizeLmsActivity(raw),
+    id: raw.id ?? id,
+    courseId: raw.course_id ?? null,
+    scorePercentage: numberOrNull(raw.score_percentage ?? data.score_percentage),
+    completionCriterion: textOrNull(raw.completion_criterion),
+    submitByGroup: optionalBoolean(raw.submit_by_group),
+    userSubmitCount: numberOrNull(raw.user_submit_count),
+    submitTimes: numberOrNull(raw.submit_times ?? data.submit_times),
+    uploads: uploads,
+    uploadCount: uploads.length
+  };
+}
+
 function normalizeLmsExam(raw) {
   const exam = raw || {};
   return {
@@ -222,6 +247,7 @@ module.exports = {
   normalizeLmsTodo,
   normalizeLmsBulletin,
   normalizeLmsActivity,
+  normalizeLmsActivityDetail,
   normalizeLmsExam,
   normalizeLmsScore,
   normalizeLmsScoreItem,

@@ -1,7 +1,9 @@
 'use strict';
 
+const zlib = require('node:zlib');
+
 // 零依赖 QR Code 编码器（ISO/IEC 18004, Byte 模式, ECC Level L, Version 1-9）与终端渲染器。
-// 主要用于在终端直接显示微信扫码登录二维码。
+// 主要用于在终端直接显示微信扫码登录二维码，并支持从 PNG 二维码图片解码模块矩阵。
 
 const GF_EXP = new Uint8Array(512);
 const GF_LOG = new Uint8Array(256);
@@ -462,9 +464,177 @@ function renderQrTerminal(textOrQr, options) {
   return lines.join('\n');
 }
 
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_CHANNELS = { 0: 1, 2: 3, 4: 2, 6: 4 };
+
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  return pb <= pc ? b : c;
+}
+
+function unfilterPngScanlines(raw, width, height, bpp) {
+  const stride = width * bpp;
+  if (raw.length < height * (stride + 1)) return null;
+  const pixels = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const src = y * (stride + 1) + 1;
+    const dst = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? pixels[dst + x - bpp] : 0;
+      const b = y > 0 ? pixels[dst - stride + x] : 0;
+      const c = (x >= bpp && y > 0) ? pixels[dst - stride + x - bpp] : 0;
+      let val = raw[src + x];
+      if (filter === 1) val = (val + a) & 0xff;
+      else if (filter === 2) val = (val + b) & 0xff;
+      else if (filter === 3) val = (val + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) val = (val + paethPredictor(a, b, c)) & 0xff;
+      else if (filter !== 0) return null;
+      pixels[dst + x] = val;
+    }
+  }
+  return pixels;
+}
+
+function validateFinder(modules, top, left) {
+  return modules[top][left] === 1 &&
+    modules[top][left + 6] === 1 &&
+    modules[top + 6][left] === 1 &&
+    modules[top + 6][left + 6] === 1 &&
+    modules[top + 3][left + 3] === 1 &&
+    modules[top + 1][left + 1] === 0 &&
+    modules[top + 5][left + 5] === 0;
+}
+
+function decodePngQrMatrix(buffer) {
+  try {
+    const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    if (buf.length < 33 || !buf.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
+
+    let offset = 8;
+    let ihdr = null;
+    const idatChunks = [];
+    while (offset + 12 <= buf.length) {
+      const len = buf.readUInt32BE(offset);
+      const type = buf.subarray(offset + 4, offset + 8).toString('ascii');
+      if (offset + 12 + len > buf.length) return null;
+      const data = buf.subarray(offset + 8, offset + 8 + len);
+      if (type === 'IHDR') {
+        if (len !== 13) return null;
+        ihdr = {
+          width: data.readUInt32BE(0),
+          height: data.readUInt32BE(4),
+          bitDepth: data[8],
+          colorType: data[9],
+          compression: data[10],
+          filter: data[11],
+          interlace: data[12]
+        };
+      } else if (type === 'IDAT') {
+        idatChunks.push(data);
+      } else if (type === 'IEND') {
+        break;
+      }
+      offset += 12 + len;
+    }
+
+    if (!ihdr || !idatChunks.length) return null;
+    const bpp = PNG_CHANNELS[ihdr.colorType];
+    if (!bpp || ihdr.bitDepth !== 8 || ihdr.compression !== 0 || ihdr.filter !== 0 || ihdr.interlace !== 0) {
+      return null;
+    }
+    if (ihdr.width <= 0 || ihdr.height <= 0 || ihdr.width > 4096 || ihdr.height > 4096) return null;
+
+    const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+    const pixels = unfilterPngScanlines(raw, ihdr.width, ihdr.height, bpp);
+    if (!pixels) return null;
+
+    const stride = ihdr.width * bpp;
+    const hasRgb = ihdr.colorType === 2 || ihdr.colorType === 6;
+    const hasAlpha = ihdr.colorType === 4 || ihdr.colorType === 6;
+
+    function isDark(x, y) {
+      const p = y * stride + x * bpp;
+      if (hasAlpha && pixels[p + bpp - 1] < 128) return false;
+      if (hasRgb) return (pixels[p] + pixels[p + 1] + pixels[p + 2]) < 384;
+      return pixels[p] < 128;
+    }
+
+    let minX = ihdr.width;
+    let maxX = -1;
+    let minY = ihdr.height;
+    let maxY = -1;
+    for (let y = 0; y < ihdr.height; y++) {
+      for (let x = 0; x < ihdr.width; x++) {
+        if (isDark(x, y)) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) return null;
+
+    const bboxW = maxX - minX + 1;
+    const bboxH = maxY - minY + 1;
+    let run = 0;
+    for (let x = minX; x <= maxX; x++) {
+      if (isDark(x, minY)) run++;
+      else break;
+    }
+    if (run < 7) return null;
+
+    const moduleSize = run / 7;
+    if (Math.abs(bboxW - bboxH) > Math.max(2, moduleSize)) return null;
+
+    const rawN = Math.round(bboxW / moduleSize);
+    let bestVersion = 0;
+    let bestDiff = Infinity;
+    for (let v = 1; v <= 40; v++) {
+      const candidate = 4 * v + 17;
+      const diff = Math.abs(rawN - candidate);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestVersion = v;
+      }
+    }
+    if (!bestVersion || bestDiff > 1) return null;
+
+    const size = 4 * bestVersion + 17;
+    const modules = new Array(size);
+    for (let r = 0; r < size; r++) {
+      const row = new Uint8Array(size);
+      const py = Math.min(maxY, minY + Math.floor((r + 0.5) * bboxH / size));
+      for (let c = 0; c < size; c++) {
+        const px = Math.min(maxX, minX + Math.floor((c + 0.5) * bboxW / size));
+        row[c] = isDark(px, py) ? 1 : 0;
+      }
+      modules[r] = row;
+    }
+
+    if (
+      !validateFinder(modules, 0, 0) ||
+      !validateFinder(modules, 0, size - 7) ||
+      !validateFinder(modules, size - 7, 0)
+    ) {
+      return null;
+    }
+
+    return { version: bestVersion, size: size, modules: modules };
+  } catch (error) {
+    return null;
+  }
+}
+
 module.exports = {
   encodeQr,
   renderQrTerminal,
+  decodePngQrMatrix,
   rsRemainder,
   bchFormatBits,
   bchVersionBits

@@ -17,6 +17,7 @@ module.exports = Object.assign(
   require('./inet'),
   require('./mail'),
   require('./portal'),
+  require('./identity-qrcode'),
   {
     numberOrNull: numberOrNull,
     htmlToText: htmlToText

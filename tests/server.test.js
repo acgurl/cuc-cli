@@ -133,6 +133,14 @@ test('buildArgv 把路径映射为命令、把查询参数映射为选项', func
     ['portal', 'services', '--search', '教务', '--category', '系统', '--json']
   );
   assert.deepStrictEqual(buildArgv(url('/portal/profile')), ['portal', 'profile', '--json']);
+  assert.deepStrictEqual(buildArgv(url('/qrcode/show')), ['qrcode', 'show', '--json']);
+  assert.deepStrictEqual(
+    buildArgv(url('/qrcode/show?scene=1167033975810387968')),
+    ['qrcode', 'show', '--scene', '1167033975810387968', '--json']
+  );
+  assert.deepStrictEqual(buildArgv(url('/qrcode/info')), ['qrcode', 'info', '--json']);
+  assert.deepStrictEqual(buildArgv(url('/qr/show')), ['qr', 'show', '--json']);
+  assert.throws(function () { buildArgv(url('/qrcode/show?open=1')); }, /非法选项/);
   assert.deepStrictEqual(
     buildArgv(url('/tt/today?profile=alice&date=2026-10-24')),
     ['tt', 'today', '--profile', 'alice', '--date', '2026-10-24', '--json']
@@ -215,6 +223,7 @@ test('HTTP 接口透传 CLI 的 JSON 输出', async function () {
     const response = await fetch(base + '/status', { headers: { 'X-API-Key': 'test-key' } });
     assert.strictEqual(response.status, 200);
     assert.match(response.headers.get('content-type'), /application\/json/);
+    assert.strictEqual(response.headers.get('cache-control'), 'no-store');
     assert.deepStrictEqual(await response.json(), { loggedIn: true });
   });
   assert.deepStrictEqual(received, ['status', '--json']);

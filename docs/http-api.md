@@ -80,6 +80,7 @@ CUC_SERVER_KEY="your-secret-key" npm run server
 - `room`、`classroom`
 - `net`、`inet`、`network`
 - `mail`、`email`
+- `qrcode`、`qr`、`idcode`
 
 `login`、`logout`、`mcp` 等命令不在白名单中。
 
@@ -167,13 +168,16 @@ CUC_SERVER_KEY="your-secret-key" npm run server
 | 信息门户 | `GET /portal/summary`、`GET /portal/todo`、`GET /portal/schedule`、`GET /portal/services`、`GET /portal/profile` | `search`、`category` |
 | 访客门户 | `GET /visitor/my`、`GET /visitor/pending`、`GET /visitor/show/{id}`、`GET /visitor/info` | `status`、`keyword`、`from`、`to`、`page`、`size`、`all` |
 | 畅课 | `GET /lms/courses`、`GET /lms/todo`、`GET /lms/notices`、`GET /lms/notice/{course}/{id}`、`GET /lms/scores`、`GET /lms/exams`、`GET /lms/course/{id}`、`GET /lms/public` | `term`、`course`、`search`、`page`、`size`、`all` |
+| 畅课待办与附件 | `GET /lms/activity/{id}`、`GET /lms/upload/{id}` | 详情可传 `course`，考试传 `type=exam&course=课程ID`；附件 ID 换临时链接，不代理下载 |
 | 图书馆门户 | `GET /lib/status`、`GET /lib/db`、`GET /lib/db/show/{id}`、`GET /lib/news` | `type`、`search`、`page`、`size` |
 | 馆藏检索 | `GET /lib/book/search`、`GET /lib/book/show/{id}` | `keyword`、`field`、`page`、`size` |
+| 个人借阅 | `GET /lib/book/my`、`GET /lib/book/history` | 另需统一认证，`page`、`size`（1–20） |
 | 座位预约 | `GET /lib/seats`、`GET /lib/seats/list`、`GET /lib/seats/my` | `date`、`floor`、`type`、`page`、`size` |
 | 空间预约 | `GET /lib/spaces`、`GET /lib/spaces/list`、`GET /lib/spaces/my` | `date`、`venue`、`type`、`room`、`free`、`page`、`size` |
 | 空闲教室 | `GET /room/free`、`GET /room/show` | `date`、`building`、`period`、`room` |
 | 校园网 | `GET /net/status`、`GET /net/devices`、`GET /net/profile`、`GET /net/mac`、`GET /net/packages`、`GET /net/suspension`、`GET /net/auth-log`、`GET /net/detail-log`、`GET /net/pay-log` | `from`、`to`、`type`、`page`、`size`、`all` |
 | 校内邮箱 | `GET /mail/status`、`GET /mail/unread`、`GET /mail/folders`、`GET /mail/list`、`GET /mail/show/{id}` | `folder`、`unread`、`search`、`page`、`size`、`all` |
+| 校园身份二维码 | `GET /qrcode/show`、`GET /qrcode/info` | `scene` |
 
 > [!TIP]
 > 在 `/lms/notice`、`/lms/course` 中，如果课程参数包含中文或空格（例如课程名称关键词），路径段正则 `[A-Za-z0-9_-]+` 不接受中文，请改用查询参数形式，例如：`GET /lms/course?id=高等数学` 或 `GET /lms/notice?course=高等数学&id=12345`，或直接传数字课程 ID `/lms/course/12345`。

@@ -250,10 +250,15 @@ test('LoginManager：校内邮箱 SSO 直连与短信两步认证（含重试）
 test('LoginManager：校园网验证码登录（直通、短信两步、取消与注销）', async function () {
   let clearedInet = 0;
   let credMode = 'ok';
+  const ssoJar = new CookieJar();
+  ssoJar.setCookie('CASTGC=TGT-NET; Domain=sso.cuc.edu.cn; Path=/authserver', 'https://sso.cuc.edu.cn/authserver/login');
+  const seenStartOpts = [];
   const manager = createLoginManager({
     loadConfig: function () { return { username: '20260001' }; },
+    loadSession: function () { return { jar: ssoJar }; },
     clearInetSession: function () { clearedInet++; return true; },
-    startInetLoginSession: async function () {
+    startInetLoginSession: async function (opts) {
+      seenStartOpts.push(opts);
       return {
         jar: new CookieJar(),
         origin: 'https://inet.cuc.edu.cn',
@@ -283,6 +288,8 @@ test('LoginManager：校园网验证码登录（直通、短信两步、取消�
 
   // 直通成功
   const n1 = await manager.startNetLogin();
+  assert.equal(seenStartOpts.length, 1);
+  assert.equal(seenStartOpts[0].ssoJar, ssoJar);
   assert.equal(n1.status, 'captcha_required');
   assert.equal(n1.captchaBase64, Buffer.from('cap-png').toString('base64'));
   assert.equal(manager.getNetCaptchaImage(n1.taskId).mimeType, 'image/png');

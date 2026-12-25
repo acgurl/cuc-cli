@@ -2,7 +2,15 @@
 
 const Out = require('../output');
 const { CUCError, CODES, authRequired } = require('../errors');
-const { loadConfig, saveConfig, loadInetSession, clearInetSession, inetPath } = require('../store');
+const {
+  loadConfig,
+  saveConfig,
+  loadSession,
+  loadInetSession,
+  saveInetSession,
+  clearInetSession,
+  inetPath
+} = require('../store');
 const { promptText, promptHidden } = require('../prompt');
 const { isDateString } = require('../util');
 const { InetClient, INET_LOGIN_URL, INET_AUTH_MESSAGE, PAY_RECORD_TYPES } = require('../inet');
@@ -46,6 +54,15 @@ function readStdin() {
   });
 }
 
+function tryLoadSsoJar() {
+  try {
+    const session = loadSession();
+    return session && session.jar ? session.jar : null;
+  } catch (error) {
+    return null;
+  }
+}
+
 function requireInetSession() {
   const session = loadInetSession();
   if (!session) throw authRequired(INET_LOGIN_URL, INET_AUTH_MESSAGE);
@@ -53,7 +70,13 @@ function requireInetSession() {
 }
 
 function inetClient() {
-  return new InetClient(requireInetSession().jar);
+  const session = requireInetSession();
+  return new InetClient(session.jar, {
+    ssoJar: tryLoadSsoJar(),
+    onJarChange: function (jar) {
+      saveInetSession(jar, { source: session.source, username: session.username });
+    }
+  });
 }
 
 function dateFlag(flags, name) {
@@ -128,6 +151,7 @@ async function netLogin(flags) {
   await loginInetWithPassword({
     username: username,
     password: password,
+    ssoJar: tryLoadSsoJar(),
     open: !!flags.open,
     onStatus: Out.printStatus,
     onCaptcha: async function (context) {

@@ -1,13 +1,16 @@
 'use strict';
 
 const { HttpClient } = require('./http');
+const { CookieJar } = require('./cookies');
 const { CUCError, CODES, authRequired } = require('./errors');
-const { buildQuery } = require('./util');
+const { buildQuery, isSsoUrl } = require('./util');
 const Normalize = require('./normalize');
 
 const INET_ORIGIN = 'https://inet.cuc.edu.cn';
 const INET_LOGIN_URL = INET_ORIGIN + '/login';
 const INET_AUTH_MESSAGE = '校园网自助平台未登录或会话已过期，请运行 cuc net login';
+const INET_SSO_AUTH_MESSAGE = '校外访问校园网自助平台需要先完成统一认证登录';
+const WENGINE_HOST = 'ng1.cuc.edu.cn';
 
 const PAY_RECORD_TYPES = {
   all: '',
@@ -29,6 +32,52 @@ const PAY_TYPE_LABELS = {
   '2': '套餐购买'
 };
 
+function isWengineAuthUrl(url) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url, INET_ORIGIN);
+    const hostname = parsed.hostname.toLowerCase();
+    return hostname === WENGINE_HOST || parsed.pathname.indexOf('/wengine-auth/') !== -1;
+  } catch (error) {
+    return false;
+  }
+}
+
+function isInetGatewayAuthUrl(url) {
+  return isSsoUrl(url) || isWengineAuthUrl(url);
+}
+
+function isParentDomainCookie(host, domain, hostOnly) {
+  if (!host || !domain || hostOnly) return false;
+  const h = host.toLowerCase();
+  const d = domain.toLowerCase().replace(/^\./, '');
+  return h === d || h.endsWith('.' + d);
+}
+
+function filterInetCookies(jar, origin) {
+  const filtered = new CookieJar();
+  if (!jar || typeof jar.toJSON !== 'function') return filtered;
+  let inetHost = '';
+  try {
+    inetHost = new URL(origin || INET_ORIGIN).hostname.toLowerCase();
+  } catch (error) {
+    inetHost = 'inet.cuc.edu.cn';
+  }
+  const cookies = jar.toJSON();
+  for (let i = 0; i < cookies.length; i++) {
+    const cookie = cookies[i];
+    const domain = String((cookie && cookie.domain) || '').toLowerCase().replace(/^\./, '');
+    if (
+      domain === inetHost ||
+      domain === WENGINE_HOST ||
+      isParentDomainCookie(inetHost, domain, cookie && cookie.hostOnly)
+    ) {
+      filtered.add(cookie);
+    }
+  }
+  return filtered;
+}
+
 function isInetLoginPage(url, html) {
   if (url) {
     try {
@@ -49,16 +98,43 @@ class InetClient {
     const opts = options || {};
     this.origin = opts.origin || INET_ORIGIN;
     this.http = new HttpClient({ jar: jar, timeout: opts.timeout || 20000 });
+    this.ssoJar = opts.ssoJar || null;
+    this.onJarChange = typeof opts.onJarChange === 'function' ? opts.onJarChange : null;
   }
 
   async getHtml(pathWithQuery, label) {
     const target = this.origin + pathWithQuery;
-    const page = await this.http.getPage(target, { label: label || '校园网自助平台' });
+    const reqLabel = label || '校园网自助平台';
+    let page = await this.http.getPage(target, { label: reqLabel });
+    if (isInetGatewayAuthUrl(page.url)) {
+      if (!this.ssoJar || typeof this.ssoJar.toJSON !== 'function') {
+        throw authRequired(page.url, INET_SSO_AUTH_MESSAGE);
+      }
+      const existingCookies = this.http.jar && typeof this.http.jar.toJSON === 'function'
+        ? this.http.jar.toJSON()
+        : [];
+      const tempJar = new CookieJar(this.ssoJar.toJSON().concat(existingCookies));
+      const tempHttp = new HttpClient({ jar: tempJar, timeout: this.http.timeout });
+      const retried = await tempHttp.getPage(target, { label: reqLabel });
+      if (isInetGatewayAuthUrl(retried.url)) {
+        throw authRequired(retried.url, INET_SSO_AUTH_MESSAGE);
+      }
+      const refreshedCookies = filterInetCookies(tempJar, this.origin).toJSON();
+      if (this.http.jar && typeof this.http.jar.add === 'function') {
+        for (let i = 0; i < refreshedCookies.length; i++) {
+          this.http.jar.add(refreshedCookies[i]);
+        }
+      }
+      if (this.onJarChange) {
+        this.onJarChange(this.http.jar);
+      }
+      page = retried;
+    }
     if (page.status === 401 || page.status === 403 || isInetLoginPage(page.url, page.html)) {
       throw authRequired(this.origin + '/login', INET_AUTH_MESSAGE);
     }
     if (page.status < 200 || page.status >= 300) {
-      throw new CUCError(CODES.UPSTREAM_ERROR, (label || '校园网自助平台') + '返回状态 ' + page.status);
+      throw new CUCError(CODES.UPSTREAM_ERROR, reqLabel + '返回状态 ' + page.status);
     }
     return page.html;
   }
@@ -188,8 +264,12 @@ module.exports = {
   INET_ORIGIN,
   INET_LOGIN_URL,
   INET_AUTH_MESSAGE,
+  INET_SSO_AUTH_MESSAGE,
   PAY_RECORD_TYPES,
   PAY_TYPE_LABELS,
+  isWengineAuthUrl,
+  isInetGatewayAuthUrl,
+  filterInetCookies,
   isInetLoginPage,
   InetClient
 };

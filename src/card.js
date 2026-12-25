@@ -341,29 +341,28 @@ class CardClient {
     const data = await this.transactions({
       from: months[0] + '-01',
       to: monthBounds(last[0], last[1]).endDate,
-      type: 'consumption',
+      type: 'all',
       page: 1,
       pageSize: 50,
       all: true
     });
     const buckets = {};
     for (let i = 0; i < months.length; i++) {
-      buckets[months[i]] = { month: months[i], amount: 0, count: 0 };
+      buckets[months[i]] = { netFen: 0, count: 0 };
     }
     for (let i = 0; i < data.items.length; i++) {
       const item = data.items[i];
       const month = (item.time || '').slice(0, 7);
-      if (!buckets[month]) continue;
-      buckets[month].amount += item.amount;
+      if (!buckets[month] || !Normalize.isConsumption(item)) continue;
+      buckets[month].netFen += Math.round(item.amount * 100);
       buckets[month].count += 1;
     }
     return {
       currency: 'CNY',
       source: 'transactions',
       months: months.map(function (month) {
-        return Object.assign({}, buckets[month], {
-          amount: Math.round(-buckets[month].amount * 100) / 100
-        });
+        const bucket = buckets[month];
+        return { month, amount: Math.max(0, -bucket.netFen) / 100, count: bucket.count };
       })
     };
   }

@@ -67,6 +67,10 @@ test('按月汇总流水净额与笔数', async function () {
         { time: '2026-09-01 10:00:00', amount: -5 },
         { time: '2026-09-02 10:00:00', amount: -0.5 },
         { time: '2026-10-01 10:00:00', amount: -10 },
+        { time: '2026-10-02 10:00:00', amount: 1.23, title: '消费退款' },
+        { time: '2026-10-02 10:00:00', amount: -8, title: '转出' },
+        { time: '2026-10-02 10:00:00', amount: 8, title: '充值' },
+        { time: '2026-10-02 10:00:00', amount: 8, merchant: '餐补' },
         { time: '2026-07-31 10:00:00', amount: -99 }
       ]
     };
@@ -74,12 +78,12 @@ test('按月汇总流水净额与笔数', async function () {
   const result = await client.monthlyTotals(['2026-08', '2026-09', '2026-10']);
   assert.equal(range.from, '2026-08-01');
   assert.equal(range.to, '2026-10-31');
-  assert.equal(range.type, 'consumption');
+  assert.equal(range.type, 'all');
   assert.equal(range.all, true);
   assert.deepEqual(result.months, [
     { month: '2026-08', amount: 20, count: 1 },
     { month: '2026-09', amount: 5.5, count: 2 },
-    { month: '2026-10', amount: 10, count: 1 }
+    { month: '2026-10', amount: 8.77, count: 2 }
   ]);
   assert.equal(result.source, 'transactions');
 });

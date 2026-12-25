@@ -1,6 +1,6 @@
 'use strict';
 
-const { HttpClient, isLoginHtml, parseJsonBody } = require('./http');
+const { HttpClient, isLoginHtml, parseJsonBody, tryParseJson } = require('./http');
 const { CUCError, CODES, authRequired, upstreamMessage, rethrowIfAuth } = require('./errors');
 const { SSO } = require('./auth/cas');
 const { isSsoUrl, collectPages } = require('./util');
@@ -45,22 +45,16 @@ function isHtmlText(text) {
 }
 
 function extractAdminTodoPayload(data) {
-  if (!data) return { count: 0, items: [] };
-  if (Array.isArray(data)) {
-    const items = data.map(normalizePortalAdminTodo);
-    return { count: items.length, items: items };
-  }
-  if (typeof data === 'object') {
-    const rawList = data.list || data.rows || data.records || data.todos || data.tasks || data.data;
-    const items = Array.isArray(rawList) ? rawList.map(normalizePortalAdminTodo) : [];
-    const rawCount = data.total !== undefined ? data.total : (data.count !== undefined ? data.count : data.todoCount);
-    const numCount = Number(rawCount);
-    return {
-      count: isFinite(numCount) ? Math.max(numCount, items.length) : items.length,
-      items: items
-    };
-  }
-  return { count: 0, items: [] };
+  const payload = typeof data === 'string' ? tryParseJson(data) : data;
+  if (!payload || typeof payload !== 'object') return { count: 0, items: [] };
+  const container = payload.list ?? payload.rows ?? payload.records ?? payload.todos ?? payload.tasks ?? payload.data ?? payload;
+  const decoded = typeof container === 'string' ? tryParseJson(container) : container;
+  const items = (Array.isArray(decoded) ? decoded : [decoded])
+    .filter(row => row && typeof row === 'object')
+    .map(normalizePortalAdminTodo)
+    .filter(item => item.id || item.title);
+  const count = Number(payload.total ?? payload.count ?? payload.todoCount);
+  return { count: Number.isFinite(count) ? Math.max(count, items.length) : items.length, items };
 }
 
 function parseCourseTodos(data) {
@@ -397,8 +391,8 @@ class PortalClient {
     const adminPrimary = extractAdminTodoPayload(todoTaskRes);
     const adminSecondary = extractAdminTodoPayload(todoListRes);
     const adminMap = new Map();
-    adminPrimary.items.concat(adminSecondary.items).forEach(function (item, idx) {
-      const key = item.id || (item.title + '|' + (item.time || idx));
+    adminPrimary.items.concat(adminSecondary.items).forEach(function (item) {
+      const key = item.id || (item.title + '|' + (item.time || ''));
       if (!adminMap.has(key)) adminMap.set(key, item);
     });
     const adminItems = Array.from(adminMap.values());

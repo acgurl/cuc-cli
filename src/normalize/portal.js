@@ -98,8 +98,8 @@ function normalizePortalCourseTodo(row) {
 function normalizePortalAdminTodo(row) {
   const r = row || {};
   return {
-    id: stringOrNull(r.id || r.wid || r.taskId),
-    title: textOrNull(r.title || r.taskName || r.subject || r.name),
+    id: textOrNull(r.id) || textOrNull(r.wid) || textOrNull(r.taskId),
+    title: textOrNull(r.title) || textOrNull(r.taskName) || textOrNull(r.subject) || textOrNull(r.name),
     source: textOrNull(r.appName || r.systemName || r.source),
     time: textOrNull(r.createTime || r.startTime || r.time),
     status: textOrNull(r.status || r.state),

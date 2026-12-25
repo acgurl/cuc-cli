@@ -61,6 +61,13 @@ function normalizeTransaction(row) {
   };
 }
 
+// 上游按消费类型筛选会漏记部分流水；对全量流水按交易名称、商户和金额判定。
+function isConsumption(item) {
+  const label = [item.title, item.merchant].join(' ');
+  if (/补助|补贴|津贴|餐补|充值|圈存|存款|入账|转账|转入|转出|划拨/.test(label)) return false;
+  return item.amount <= 0 || /冲正|退款|退费|撤销|消费|扣款|扣费|缴费|水控|电控|淋浴|洗衣|饮水/.test(label);
+}
+
 function normalizeTransactionPage(resultData, page, pageSize) {
   const data = resultData || {};
   const rows = Array.isArray(data.rows) ? data.rows : [];
@@ -82,5 +89,6 @@ module.exports = {
   STATUS_LABELS,
   normalizeAccount,
   normalizeBills,
+  isConsumption,
   normalizeTransactionPage
 };

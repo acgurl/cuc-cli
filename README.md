@@ -3,10 +3,10 @@
 中国传媒大学 i.cuc 融合门户的**非官方**命令行客户端，覆盖课表、教务、校园卡、活动平台、消息中心、访客门户、畅课（courses.cuc.edu.cn）与图书馆（ilib.cuc.edu.cn）查询。统一认证入口为 `sso.cuc.edu.cn`（金智 CAS）。
 
 - 零第三方依赖，要求 Node.js 22.4+
-- 两种登录：终端密码登录、独立浏览器网页登录（支持扫码 / 短信 / 滑块验证）
+- 支持微信扫码、终端密码和独立浏览器网页登录（支持短信 / 滑块验证）
 - 全程只读：不包含挂失、改密、充值、报名、标记已读、审核等写操作
 - 支持表格输出与 `--json`，个人身份字段默认脱敏
-- 可选只读 HTTP 服务与 MCP 工具，供其他设备或 AI 客户端调用
+- 可选 HTTP 服务与 MCP 工具；内置 [cuc-campus Agent Skill](skills/cuc-campus/SKILL.md)，可通过 CLI、HTTP 或 MCP 查询校园信息
 
 > 完整接口文档（CLI、HTTP 服务、MCP 工具及全部 `--json` 字段规范）请见 [docs/README.md](docs/README.md)，包含 [通用约定](docs/overview.md)、[HTTP 接口](docs/http-api.md)、[MCP 工具](docs/mcp-api.md) 及各业务域详情。
 
@@ -19,6 +19,22 @@
 - 接口与页面解析依赖学校系统的当前实现，可能随上游升级随时失效或返回错误数据，不保证可用性、准确性或持续维护。
 - 使用本工具产生的一切后果由使用者自行承担。作者不对账号异常、数据泄露、服务中断等任何直接或间接损失负责。
 - 本项目按 MIT 许可证“按现状”（AS IS）提供，不附带任何明示或默示担保。
+
+## 一键给 Agent 启用
+
+复制下面整段，发给能在本机执行命令、支持 Agent Skills 的助手。它会在**当前项目**安装 `cuc-campus`；已有可信的 CUC MCP 时直接复用，否则使用本机 CLI，无需部署服务器。首次登录由你在学校页面完成。
+
+```text
+请在当前项目启用中国传媒大学只读助手 cuc-campus，并实际验证，不要只给我安装教程。
+
+1. 记住当前项目根目录。检查 Git、Node.js ≥ 22.4 和 npm。复用或克隆 https://github.com/acgurl/cuc-cli.git 到独立的持久目录；若默认分支没有 skills/cuc-campus/SKILL.md，请使用 feat/cucbell-agent-skill 分支。不要覆盖已有文件或切换我正在工作的分支。
+2. 阅读仓库 README 和 skills/cuc-campus/SKILL.md。已有可信的 CUC MCP 就复用。否则先检查 cuc 的来源，可用则复用；未安装时在源码目录执行 npm link --ignore-scripts，验证 cuc --help。不要强制覆盖同名命令。
+3. 用 node <源码目录>/bin/cuc.js skill install --dir <当前项目的 skills 父目录> 安装。根据当前客户端解析绝对路径：Claude Code 用 .claude/skills，支持 .agents/skills 的客户端用 .agents/skills。已有同名技能先比对，更新前问我。不要把技能装进刚克隆的源码目录。
+4. 检查 SKILL.md 和 references/，确认客户端能发现 cuc-campus。若需重载，告诉我具体操作。用 cuc_status 或 cuc status --json 验证；如需登录，先征得我同意，再让我在本机浏览器完成。不要索取或展示密码、验证码、Cookie、密钥或二维码内容。
+5. 用图书馆实时馆情做一次公开只读查询，分别报告技能加载、后端可用性、登录状态和实测结果。不要查询个人明细或执行写操作。
+```
+
+启用后可以直接问：“今天图书馆还有多少空座？”或“列出我最近的畅课作业，按截止时间排序。”手动安装见下方 [Agent Skill](#agent-skill)。
 
 ## 安装
 
@@ -34,6 +50,26 @@ cuc --help
 ```bash
 node bin/cuc.js --help
 ```
+
+## Agent Skill
+
+[cuc-campus](skills/cuc-campus/SKILL.md) 是一个可单独分发的 Agent Skill。入口只放任务路由和通用规则，按需读取课表、畅课、校园卡等领域的参考文档。例如“明天下午没课时帮我找空教室”会先核对日期、课表和节次，再按空档筛选教室，区分未开放、已占用和无法查询。
+
+完成上面的 `npm link` 后，在需要使用 Skill 的项目根目录执行：
+
+```powershell
+cuc skill install
+```
+
+默认安装到当前项目的 `.claude/skills/cuc-campus/`。其他客户端可指定 **skills 父目录**，例如：
+
+```powershell
+cuc skill install --dir .agents/skills
+```
+
+也可以运行 `cuc skill path` 查看源目录，或直接复制整个 `skills/cuc-campus/`（保留 `references/`）。已有同名目录时命令拒绝覆盖；更新时先备份并移走旧目录。安装后按客户端要求重新加载技能，确认列表中出现 `cuc-campus`。
+
+**只需要一种已授权的执行方式**：已有 [MCP](mcp/README.md) 时直接使用；本机可用 `cuc` 和已登录的配置；远程可由宿主提供可信 [HTTP 服务](docs/http-api.md) 地址和密钥。Skill 本身不携带服务、凭据或个人数据，也不代替登录。多租户模式下只能使用宿主提供的身份和工具。先试“查看中传登录状态”，确认账号无误再查个人数据。
 
 ## 快速开始
 
@@ -99,6 +135,8 @@ cuc mail list --size 10
 | `echo '密码' \| cuc login --password-stdin` | 非交互密码登录 |
 | `cuc logout` | 清除本地保存的会话 |
 | `cuc status [--json]` | 检查统一认证与课表 / 校园卡 / 畅课 / 活动平台 / 消息中心 / 访客门户会话是否有效 |
+| `cuc qrcode show [--scene ID\|名称] [--open]` | 获取校园身份二维码并在终端渲染（`--open` 保存并打开原图） |
+| `cuc qrcode info` | 查看校园身份二维码元数据与可用场景 |
 
 微信扫码登录流程（默认）：
 
@@ -181,7 +219,9 @@ cuc jw plan --courses
 | 命令 | 说明 |
 | --- | --- |
 | `cuc lms courses [--term CODE]` | 我的课程；`--term` 可传 `2026-1`、学期名或 ID |
-| `cuc lms todo [--course ID\|关键词]` | 作业与考试待办 |
+| `cuc lms todo [--course ID\|关键词]` | 作业与考试待办，含待办 ID 和课程 ID |
+| `cuc lms activity ID [--course ID\|关键词] [--type exam]` | 待办正文、提交要求与附件；考试需同时指定 `--type exam --course 课程ID` |
+| `cuc lms upload ID` | 用附件 ID 获取临时下载链接，不下载文件；请勿公开链接 |
 | `cuc lms notices [--course ID\|关键词] [--size N]` | 课程公告，默认最新 20 条 |
 | `cuc lms notice COURSE BULLETIN_ID` | 单条公告正文 |
 | `cuc lms scores [--course ID\|关键词]` | 课程总分、成绩分组与成绩项 |
@@ -214,6 +254,8 @@ cuc lms public --search 竞赛
 | `cuc lib book auth [--keep]` | 打开浏览器通过馆藏检索的人机检测，保存 Cookie |
 | `cuc lib book search KEYWORD [--field FIELD] [--page N] [--size N]` | 馆藏（纸本图书/期刊）检索 |
 | `cuc lib book show ID` | 书目详情、馆藏明细与借阅趋势 |
+| `cuc lib book my [--page N] [--size N]` | 当前借阅、应还日期与逾期标记；需统一认证和 OPAC 验证 |
+| `cuc lib book history [--page N] [--size N]` | 个人借阅历史，认证同上；两者默认每页 10 条，最多 20 条 |
 
 ```bash
 cuc lib status
@@ -333,7 +375,7 @@ cuc mail show AL6AQgAdKoTxe8hghmp-I4qp
 
 - `auto`（默认）：优先上游月度账单；如果全部为 0，则按同期消费流水汇总
 - `bills`：只显示上游月度账单
-- `tx`：直接按消费流水汇总，不含充值、补助、转账
+- `tx`：拉取全部类型流水后，按交易名、商户和金额估算每月净消费，扣除消费退款，排除识别出的充值、补助和转账
 
 部分预付费校园卡的上游月度账单会返回全 0；这种情况下 `auto` 会显示消费流水汇总，并在输出中标注来源。
 
@@ -503,6 +545,8 @@ curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/net/status"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/net/detail-log?size=10"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/mail/unread"
 curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/mail/list?unread=1&size=10"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/qrcode/show"
+curl -H "X-API-Key: <KEY>" "http://127.0.0.1:8787/qrcode/info"
 ```
 
 映射规则：
@@ -681,6 +725,8 @@ CUC_CLI_HOME=/tmp/cuc-cli cuc status
 
 ## 开发
 
+新增或变更工具时，先维护 `mcp/src/catalog.js`，如涉及特殊请求再调整 `mcp/src/tools.js`。在 `scripts/sync-skill.js` 的 `GROUPS` 中给新工具指定一个领域，维护对应参考文档生成标记**之前**的操作流程，然后运行 `npm run skill:sync`。标记之后的接口表由脚本管理，需一并提交。`npm test` 会校验文档同步、入口引用、工具路由和本地安装。Skill 不参与服务端权限判断；HTTP 白名单和多租户限制仍由各服务独立执行。
+
 ```bash
 npm test
 npm run hooks:install   # 首次克隆后执行一次，启用 pre-commit 跑测试
@@ -722,7 +768,11 @@ src/http.js             带 Cookie 的 HTTP 客户端
 src/cookies.js          CookieJar
 src/store.js            本地会话与配置
 mcp/bin/cuc-mcp.js      MCP 入口（stdio / HTTP 模式）
-mcp/src/tools.js        MCP 工具定义与参数映射
+mcp/src/catalog.js      MCP 与 Skill 共用的工具、操作、参数定义
+mcp/src/tools.js        MCP Schema、运行时校验与 HTTP 请求映射
+skills/cuc-campus/      可分发 Skill 入口和按需加载的参考文档
+src/commands/skill.js   本地查看和安装 Skill（不暴露到 HTTP）
+scripts/sync-skill.js   从工具声明与请求映射生成各领域接口速查表
 mcp/src/protocol.js     MCP JSON-RPC 协议处理
 mcp/src/http.js         Streamable HTTP 与旧版 SSE 传输
 mcp/src/client.js       MCP 调用 HTTP 服务的客户端

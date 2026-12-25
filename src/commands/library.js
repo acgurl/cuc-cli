@@ -22,6 +22,8 @@ const LIBRARY_USAGE = [
   '  cuc lib book search KEYWORD [--field all|title|author|publisher|isbn|subject|classno|summary|pubdate]',
   '                         [--page N] [--size N]',
   '  cuc lib book show ID',
+  '  cuc lib book my [--page N] [--size 1-20]',
+  '  cuc lib book history [--page N] [--size 1-20]',
   '  cuc lib book auth [--show] [--keep]'
 ];
 
@@ -314,6 +316,20 @@ async function bookShow(id, flags) {
   }
 }
 
+async function bookLoans(history, flags) {
+  const page = parseIntegerFlag(flags, 'page', 1, 999) || 1;
+  const size = parseIntegerFlag(flags, 'size', 1, 20) || 10;
+  const data = await withOpacAutoAuth(client => client.borrowPage({ history, page, size }), {
+    readerJar: requireSession().jar, onStatus: Out.printStatus
+  });
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle((history ? '借阅历史' : '我的借阅') + ' · ' + data.total + ' 条 · 第 ' + data.page + ' 页');
+  Out.printTable(['书目 ID', '题名', '索书号', '馆藏地', '应还日期', '状态'], data.items.map(item => [
+    item.recCtrlId || '-', item.title, item.callNo || '-', item.department || '-',
+    item.dueDate || '-', item.overdue ? '已逾期' : item.status || '-'
+  ]));
+}
+
 async function bookAuth(flags) {
   const visible = !!flags.show;
   const result = await refreshOpacCookies({
@@ -339,6 +355,8 @@ function bookHelpText() {
     .concat([
       '  cuc lib book search KEYWORD [--field all|title|author|publisher|isbn|subject|classno|summary|pubdate] [--page N] [--size N]',
       '  cuc lib book show ID',
+      '  cuc lib book my [--page N] [--size 1-20]',
+      '  cuc lib book history [--page N] [--size 1-20]',
       '  cuc lib book auth [--show] [--keep]'
     ])
     .concat(['', '馆藏检索 Cookie 失效时会自动在后台刷新；--show 可打开可见浏览器排查，--keep 仅与 --show 配合。'])
@@ -353,6 +371,7 @@ async function handleBook(positionals, flags) {
   }
   if (action === 'auth') return bookAuth(flags);
   if (action === 'search') return bookSearch(positionals, flags);
+  if (action === 'my' || action === 'history') return bookLoans(action === 'history', flags);
   if (action === 'show') {
     const id = positionals[3] || flags.id;
     if (!id) throw new CUCError(CODES.INVALID_PARAM, '用法：cuc lib book show <ID>');

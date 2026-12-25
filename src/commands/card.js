@@ -58,7 +58,7 @@ async function bills(client, flags) {
 
   const byTransactions = data.source === 'transactions';
   Out.printTitle('月度账单');
-  if (byTransactions) Out.printStatus('上游月度账单为空，已按消费流水汇总');
+  if (byTransactions) Out.printStatus('已从全部流水估算月度净消费');
   Out.printTable(
     byTransactions ? ['月份', '消费（元）', '笔数'] : ['月份', '金额（元）'],
     data.months.map(function (item) {

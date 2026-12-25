@@ -8,5 +8,8 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
+# cuc skill install 的本地副本；分发源在 skills/cuc-campus/
+/.claude/skills/cuc-campus/
+
 # 发布包只保留在本地
 release/

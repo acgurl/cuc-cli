@@ -20,6 +20,8 @@ const { handleRoom, ROOM_USAGE } = require('./commands/room');
 const { handleNet, NET_USAGE } = require('./commands/net');
 const { handleMail, MAIL_USAGE } = require('./commands/mail');
 const { handleMcp, MCP_USAGE } = require('./commands/mcp');
+const { handleSkill, SKILL_USAGE } = require('./commands/skill');
+const { handleQrcode, QRCODE_USAGE } = require('./commands/qrcode');
 const { BOOLEAN_FLAGS } = require('./flags');
 const { version: VERSION } = require('../package.json');
 
@@ -157,6 +159,12 @@ function helpText() {
     '校内邮箱（mail.cuc.edu.cn / 网易企业邮）',
     ...MAIL_USAGE,
     '',
+    '校园身份二维码（sso.cuc.edu.cn）',
+    ...QRCODE_USAGE,
+    '',
+    'Agent Skill',
+    ...SKILL_USAGE,
+    '',
     'MCP 服务',
     ...MCP_USAGE,
     '',
@@ -213,6 +221,10 @@ const COMMANDS = {
   network: function (positionals, flags) { return handleNet(positionals, flags); },
   mail: function (positionals, flags) { return handleMail(positionals, flags); },
   email: function (positionals, flags) { return handleMail(positionals, flags); },
+  qrcode: function (positionals, flags) { return handleQrcode(positionals, flags); },
+  qr: function (positionals, flags) { return handleQrcode(positionals, flags); },
+  idcode: function (positionals, flags) { return handleQrcode(positionals, flags); },
+  skill: handleSkill,
   mcp: function (positionals, flags) { return handleMcp(positionals, flags); }
 };
 
