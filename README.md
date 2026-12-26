@@ -291,6 +291,18 @@ cuc room free --date 2026-11-04 --building 48教 --period 5
 
 状态含义与网页一致：`可预约`、`未开放`、`已过期`、`约满`、`已禁用`。`--period` 支持 `5`、`5-8`、`5,6,7`；`--building` 按楼栋或分组匹配。该接口只提供借用占用状态，不包含具体课程名称；今天已过去的节次会显示为已过期，当天通常无法再预约。
 
+### 实验室开放预约
+
+对接 `lemdsys.cuc.edu.cn`，只读查询实验室列表、开放月历及可约时段。复用官方页面的请求封装和统一认证（列表无需登录），需本机安装 Chromium 系浏览器；使用独立临时浏览器，不复用用户日常浏览器。
+
+```bash
+cuc lab list --search 苹果
+cuc lab calendar 1120205002 --month 2026-12
+cuc lab slots 1120205002 --date 2026-12-28
+```
+
+日历状态 `open` 表示可进入时段查询，而非保证有空座；`closed`、`expired`、`restricted`、`login_required`、`safety_required`、`full` 各自保留。时段返回 `availableSeats`（无法可靠计算时为 null），不输出预约人、预约提交参数或凭据。不提交预约。
+
 ### 校园网
 
 对接 `inet.cuc.edu.cn`（深澜 Srun 校园网自助平台），只读查询账户流量、在线设备、产品套餐、无感知认证设备、账号报停状态及认证/上网/缴费日志。该平台使用独立登录（含图形验证码），与统一认证 `sso.cuc.edu.cn` 分离，独立会话保存在 `~/.cuc-cli/inet.json`。

@@ -979,7 +979,36 @@ async function loginSiteWithBrowser(options) {
   }
 }
 
+
+/** Run a task in a disposable browser, never reusing another profile. */
+async function withIsolatedPage(url, cookies, task) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cuc-site-'));
+  let started, cdp, page;
+  try {
+    started = await launch(profile, 'about:blank', { headless: true });
+    cdp = await CDP.connect(started.info.wsUrl, 10000);
+    const target = await cdp.send('Target.createTarget', { url: 'about:blank' });
+    page = await cdp.attach(target.targetId);
+    if (cookies.length) await page.send('Network.setCookies', { cookies });
+    await page.send('Page.navigate', { url });
+    return await task(page);
+  } finally {
+    if (page) {
+      try { await page.send('Network.clearBrowserCookies', {}); } catch (error) { /* detached */ }
+    }
+    if (cdp) {
+      try { await cdp.send('Browser.close', {}); } catch (error) { /* closed */ }
+      cdp.close();
+    }
+    if (started && started.child) started.child.kill();
+    if (path.dirname(path.resolve(profile)) === path.resolve(os.tmpdir()) && path.basename(profile).startsWith('cuc-site-')) {
+      try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch (error) { /* browser may still be closing */ }
+    }
+  }
+}
+
 module.exports = {
+  withIsolatedPage,
   loginWithBrowser,
   loginSiteWithBrowser,
   captureSiteCookies,

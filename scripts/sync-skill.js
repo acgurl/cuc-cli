@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..', 'skills', 'cuc-campus', 'references');
 const MARKER = '<!-- generated: npm run skill:sync -->';
 const GROUPS = {
   auth: ['cuc_status', 'cuc_auth', 'cuc_profile'],
-  academic: ['cuc_timetable', 'cuc_jw', 'cuc_room'],
+  academic: ['cuc_timetable', 'cuc_jw', 'cuc_room', 'cuc_lab'],
   learning: ['cuc_lms'],
   card: ['cuc_card', 'cuc_qrcode'],
   activity: ['cuc_activity', 'cuc_visitor'],

@@ -317,6 +317,16 @@ const TOOLS = [
     }
   },
   {
+    name: 'cuc_lab',
+    description: '实验室开放预约只读查询（lemdsys.cuc.edu.cn）。先 list 搜索实验室获取编号；calendar 查询月历（id、month）；slots 查询指定日期可约时段（id、date）。后两项复用统一认证。需要本机 Chromium 浏览器。不会预约或返回其他预约人。',
+    path: ['lab'],
+    actions: {
+      list: { search: 'search', page: 'page', size: 'size50' },
+      calendar: { id: true, month: 'month' },
+      slots: { id: true, date: 'date' }
+    }
+  },
+  {
     name: 'cuc_net',
     description: '校园网自助平台只读查询（inet.cuc.edu.cn）。action：status（账户概览、在线设备与产品套餐）、devices（在线设备）、profile（个人资料与有效流量包）、mac（无感知认证开关与已授权设备）、packages（当前流量与可订购套餐）、suspension（报停状态与记录）、auth-log（认证日志，可选 from、to、page、size、all）、detail-log（上网明细，可选 from、to、page、size、all）、pay-log（缴费清单，可选 from、to、type、page、size、all）。个人学工号、姓名、手机号、邮箱与 MAC 默认脱敏。',
     path: ['net'],

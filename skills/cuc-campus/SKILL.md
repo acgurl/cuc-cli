@@ -14,7 +14,7 @@ description: 使用 cuc-cli、cuc-server 或 cuc MCP 查询中国传媒大学（
 | 问题 | 参考文档 | 首选入口 |
 | --- | --- | --- |
 | 登录、会话、切换账号 | [认证与配置](references/auth.md) | cuc_status |
-| 上课、调课、考试、成绩、培养方案、空教室 | [教务与教室](references/academic.md) | cuc_timetable / cuc_jw / cuc_room |
+| 上课、调课、考试、成绩、培养方案、空教室、实验室开放预约 | [教务与教室](references/academic.md) | cuc_timetable / cuc_jw / cuc_room / cuc_lab |
 | 畅课作业与附件、课程公告、线上考试 | [畅课](references/learning.md) | cuc_lms |
 | 余额、消费、校园身份码 | [校园卡与身份码](references/card.md) | cuc_card / cuc_qrcode |
 | 活动、票券、访客记录 | [活动与访客](references/activity.md) | cuc_activity / cuc_visitor |

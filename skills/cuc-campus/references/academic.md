@@ -12,6 +12,10 @@
 2. 去掉已占节次，按连续区间调用 `cuc_room` 的 `free`。例如 `{"action":"free","date":"2026-10-12","period":"5-6","building":"一教"}`。`period` 可为 `5`、`5-6`、`5,7`；不要省略节次去查局部空闲。
 3. 按需用 `show` 核实教室。逐节核对返回的 `index` 覆盖全部目标节次且 `status` 均为 `free`。缺失、未开放、过期、约满都不能当空闲。结果仅覆盖系统支持的立德楼 1 教和博学楼 48 教，不是预约凭证，也不代表全校无人使用。
 
+## 实验室开放预约
+
+先用 `cuc lab list --search 苹果` 获取实验室编号；用 `cuc lab calendar ID --month YYYY-MM` 核对日期状态，再用 `cuc lab slots ID --date YYYY-MM-DD` 查询时段。需要本机 Chromium 与有效统一认证（公开列表无需登录）。区分日期可进入预约页面和实际座位可约；未知座位数不得当作零或可用。不执行预约，不返回预约人信息。
+
 <!-- generated: npm run skill:sync -->
 
 ## 接口速查
@@ -44,3 +48,11 @@
 | --- | --- | --- |
 | free | `GET /room/free` | `date:str`，`building:str`，`period:str`，`room:str` |
 | show | `GET /room/show` | `room*:str`，`date:str`，`period:str` |
+
+### `cuc_lab`
+
+| action | HTTP | 参数（* 必填） |
+| --- | --- | --- |
+| list | `GET /lab/list` | `search:str`，`page:int 1..`，`size:int 1..50` |
+| calendar | `GET /lab/calendar` | `id*:str`，`month:str` |
+| slots | `GET /lab/slots` | `id*:str`，`date:str` |
