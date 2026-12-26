@@ -18,7 +18,8 @@ const {
   normalizeLmsScoreItem,
   normalizeLmsScoreGroup,
   normalizeLmsVideoScore,
-  normalizeLmsPublicCourse
+  normalizeLmsPublicCourse,
+  normalizeLmsKnowledgeNode
 } = require('./normalize/lms');
 
 const ORIGIN = 'https://courses.cuc.edu.cn';
@@ -166,6 +167,30 @@ class LmsClient {
         });
     }
     return this.allCoursesPromise;
+  }
+
+  // Query only courses returned for the authenticated student.
+  async knowledgeNodes(courseId) {
+    const id = String(courseId || '');
+    if (!/^[1-9]\d*$/.test(id)) throw new CUCError(CODES.INVALID_PARAM, '课程 ID 应为正整数');
+    const own = (await this.allCourses()).some(course => String(course.id) === id);
+    if (!own) throw new CUCError(CODES.INVALID_PARAM, '课程不在我的课程列表中');
+    const base = '/api/course/' + encodeURIComponent(id) + '/knowledge-nodes';
+    const availability = await this.request(base + '/exists', { label: '课程知识图谱状态' });
+    if (!availability || typeof availability.exists !== 'boolean') {
+      throw new CUCError(CODES.UPSTREAM_ERROR, '知识图谱状态响应格式异常');
+    }
+    if (!availability.exists) return { courseId: id, exists: false, items: [] };
+    const json = await this.request(base, { label: '课程知识节点' });
+    if (!json || !Array.isArray(json.items)) {
+      throw new CUCError(CODES.UPSTREAM_ERROR, '知识节点响应格式异常');
+    }
+    return {
+      courseId: id,
+      exists: true,
+      items: json.items.filter(node => node && typeof node === 'object' && !Array.isArray(node))
+        .map(normalizeLmsKnowledgeNode)
+    };
   }
 
   async semesters(options) {

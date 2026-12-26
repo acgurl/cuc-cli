@@ -253,13 +253,14 @@ const TOOLS = [
   },
   {
     name: 'cuc_lms',
-    description: '畅课（courses.cuc.edu.cn）只读查询。action：courses（我的课程，可选 term、page、size）、todo（待办，可选 course）、activity（待办正文与附件，需要 id，可选 course；考试传 type=exam 和 course）、upload（用允许下载的附件 id 解析临时链接，请勿公开）、notices（课程公告，可选 course、size）、notice（公告正文，需要 course 与 id）、scores（成绩，可选 course）、exams（考试，可选 course、all）、course（课程详情，需要 id，可选 size）、public（公开课，可选 search、page、size）。course 参数可以是课程 ID 或名称关键词。',
+    description: '畅课（courses.cuc.edu.cn）只读查询。action：courses（我的课程，可选 term、page、size）、todo（待办，可选 course）、activity（待办正文与附件，需要 id，可选 course；考试传 type=exam 和 course）、upload（用允许下载的附件 id 解析临时链接，请勿公开）、knowledge（本人课程知识树，需要 course；不含成绩或排名）、notices（课程公告，可选 course、size）、notice（公告正文，需要 course 与 id）、scores（成绩，可选 course）、exams（考试，可选 course、all）、course（课程详情，需要 id，可选 size）、public（公开课，可选 search、page、size）。course 参数可以是课程 ID 或名称关键词。',
     path: ['lms'],
     actions: {
       courses: { term: 'term', page: 'page', size: 'size' },
       todo: { course: 'course' },
       activity: { id: true, course: 'course', type: 'lmsType' },
       upload: { id: true },
+      knowledge: { course: true },
       notices: { course: 'course', size: 'size' },
       notice: { course: true, id: true },
       scores: { course: 'course' },

@@ -222,6 +222,7 @@ cuc jw plan --courses
 | `cuc lms todo [--course ID\|关键词]` | 作业与考试待办，含待办 ID 和课程 ID |
 | `cuc lms activity ID [--course ID\|关键词] [--type exam]` | 待办正文、提交要求与附件；考试需同时指定 `--type exam --course 课程ID` |
 | `cuc lms upload ID` | 用附件 ID 获取临时下载链接，不下载文件；请勿公开链接 |
+| `cuc lms knowledge COURSE` | 查询本人课程知识树（不含成绩、掌握率或排名） |
 | `cuc lms notices [--course ID\|关键词] [--size N]` | 课程公告，默认最新 20 条 |
 | `cuc lms notice COURSE BULLETIN_ID` | 单条公告正文 |
 | `cuc lms scores [--course ID\|关键词]` | 课程总分、成绩分组与成绩项 |

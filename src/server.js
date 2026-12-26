@@ -87,6 +87,7 @@ const INDEX = {
     'GET /lms/todo',
     'GET /lms/activity/123?course=456',
     'GET /lms/upload/789',
+    'GET /lms/knowledge?course=456',
     'GET /lms/notices?size=10',
     'GET /lib/status',
     'GET /lib/seats',

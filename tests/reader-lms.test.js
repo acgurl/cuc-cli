@@ -197,3 +197,35 @@ test('图书馆 engine2 兼容扁平数据、原始字符串；门户兼容二�
   assert.deepEqual(result.admin.items.map(item => item.title), ['审批', '登记']);
   assert.equal(result.totalCount, 2);
 });
+
+test('knowledge tree is restricted to enrolled courses and exposes only learning hierarchy', async t => {
+  session(t);
+  const urls = [];
+  let exists = true;
+  t.mock.method(global, 'fetch', async url => {
+    urls.push(url);
+    if (url === lms + '/login?next=/user/index') return redirect('/user/index');
+    if (url === lms + '/user/index') return new Response('ok');
+    if (url === lms + '/api/my-courses') return Response.json({ courses: [{ id: 17, name: 'Linear algebra' }] });
+    if (url === lms + '/api/course/17/knowledge-nodes/exists') return Response.json({ exists });
+    if (url === lms + '/api/course/17/knowledge-nodes') return Response.json({ items: [
+      { id: 1, name: 'Matrices', mastery_rank: 4, completeness_rate: 90, student_id: 'synthetic',
+        cognitive_dimension: 'understand', children: [{ id: 2, name: '<b>Determinants</b>', children: [] }] }
+    ] });
+    throw new Error('unexpected request');
+  });
+  const result = await call('cuc_lms', { action: 'knowledge', course: '17' });
+  assert.deepEqual(result, { courseId: '17', exists: true, items: [
+    { id: '1', name: 'Matrices', cognitiveDimension: 'understand', children: [
+      { id: '2', name: 'Determinants', cognitiveDimension: null, children: [] }
+    ] }
+  ] });
+  exists = false;
+  const before = urls.filter(u => u.endsWith('/knowledge-nodes')).length;
+  assert.deepEqual(await call('cuc_lms', { action: 'knowledge', course: '17' }), { courseId: '17', exists: false, items: [] });
+  assert.equal(urls.filter(u => u.endsWith('/knowledge-nodes')).length, before);
+  const client = new LmsClient(null);
+  client.allCourses = async () => [{ id: 17 }];
+  client.request = async () => { throw new Error('must not query an unenrolled course'); };
+  await assert.rejects(client.knowledgeNodes(18), { code: 'INVALID_PARAM' });
+});
