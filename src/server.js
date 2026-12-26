@@ -92,6 +92,7 @@ const INDEX = {
     'GET /lib/status',
     'GET /lib/seats',
     'GET /lib/seats/my',
+    'GET /lib/seats/layout?id=room_id',
     'GET /lib/spaces?type=研讨间&free=1',
     'GET /lib/spaces/my',
     'GET /lib/db?type=chinese&search=知网',

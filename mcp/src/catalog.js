@@ -292,10 +292,11 @@ const TOOLS = [
   },
   {
     name: 'cuc_library_seat',
-    description: '图书馆座位预约只读查询（wxlib.cuc.edu.cn，复用统一认证）。action：list（各楼层/区域实时空座，可选 date、floor）、my（本人座位预约与违约记录，可选 type、page、size）。',
+    description: '图书馆座位预约只读查询（wxlib.cuc.edu.cn，复用统一认证）。action：list（各楼层/区域实时空座，可选 date、floor）、layout（区域座位坐标与电源标记，需要 id；不表示实时占用）、my（本人座位预约与违约记录，可选 type、page、size）。',
     path: ['lib', 'seats'],
     actions: {
       list: { date: 'date', floor: 'floor' },
+      layout: { id: true },
       my: { type: 'seatRecordType', page: 'page', size: 'size' }
     }
   },

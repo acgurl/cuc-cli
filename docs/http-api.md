@@ -174,6 +174,7 @@ CUC_SERVER_KEY="your-secret-key" npm run server
 | 馆藏检索 | `GET /lib/book/search`、`GET /lib/book/show/{id}` | `keyword`、`field`、`page`、`size` |
 | 个人借阅 | `GET /lib/book/my`、`GET /lib/book/history` | 另需统一认证，`page`、`size`（1–20） |
 | 座位预约 | `GET /lib/seats`、`GET /lib/seats/list`、`GET /lib/seats/my` | `date`、`floor`、`type`、`page`、`size` |
+| 座位布局 | `GET /lib/seats/layout?id={roomId}` | `id` 为座位区域 ID；仅静态布局 |
 | 空间预约 | `GET /lib/spaces`、`GET /lib/spaces/list`、`GET /lib/spaces/my` | `date`、`venue`、`type`、`room`、`free`、`page`、`size` |
 | 空闲教室 | `GET /room/free`、`GET /room/show` | `date`、`building`、`period`、`room` |
 | 校园网 | `GET /net/status`、`GET /net/devices`、`GET /net/profile`、`GET /net/mac`、`GET /net/packages`、`GET /net/suspension`、`GET /net/auth-log`、`GET /net/detail-log`、`GET /net/pay-log` | `from`、`to`、`type`、`page`、`size`、`all` |

@@ -33,7 +33,7 @@ test('工具列表覆盖全部命令', function () {
     cuc_lms: ['courses', 'todo', 'activity', 'upload', 'knowledge', 'notices', 'notice', 'scores', 'exams', 'course', 'public'],
     cuc_library: ['status', 'db', 'news'],
     cuc_library_book: ['search', 'show', 'my', 'history'],
-    cuc_library_seat: ['list', 'my'],
+    cuc_library_seat: ['list', 'layout', 'my'],
     cuc_library_space: ['list', 'my'],
     cuc_room: ['free', 'show'],
     cuc_net: ['status', 'devices', 'profile', 'mac', 'packages', 'suspension', 'auth-log', 'detail-log', 'pay-log'],

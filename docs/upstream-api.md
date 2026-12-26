@@ -430,6 +430,7 @@
 | --- | --- | --- |
 | `/static/frontApi/res/buildingFloorDate` | `{}` | `buildings[]`（`id`, `name`）、`dates[]`（可选日期 `YYYY-MM-DD` 数组） |
 | `/static/frontApi/res/findRoomDuration/{buildingId}/{date}` | `{ beginMinute: -1, currentPage: 1, endMinute: 0, floorId: "", minMinute: 0, pageSize: 100, power: false, roomType: false, sortField: "", sortType: "", windows: false }` | `pageList[]`：`id`, `buildingId`, `buildingName`, `floorId`, `floorName`, `floorNameE`, `name`, `type`, `seatTotal`, `seatFree`, `seatLock`, `seatPower`, `seatWindows`, `seatComputer`, `enabled` |
+| `/static/frontApi/res/querySeatLayout/{roomId}/0` | `{}`；从区域列表取得 `roomId` | `data` 为 JSON 对象或带尾部附加标记的 JSON 字符串；只提取座位几何、标签、电源标记，不返回图片或人员数据 |
 | `/static/frontApi/user/currentUseMake` | `{}` | 当前有效预约单对象（无则为空/null）：`id`, `receipt`, `location`, `seatLabel`, `makeDateStr`, `makeBeginStr`, `makeEndStr`, `actualStr`, `awayRange`, `status` |
 | `/static/frontApi/user/lastMake` | `{}` | 最近预约记录数组（字段同上） |
 | `/static/frontApi/user/history/{page}/{size}` | `{}` | `{ count, list: [...] }`（字段同上） |

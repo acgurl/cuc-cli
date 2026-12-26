@@ -247,6 +247,7 @@ cuc lms public --search 竞赛
 | `cuc lib status` | 实时在馆状态、座位预约、馆内温度、未读消息 |
 | `cuc lib seats [--date YYYY-MM-DD] [--floor FLOOR]` | 各楼层/区域实时空座、电源/靠窗数 |
 | `cuc lib seats my [--type all\|current\|history\|breach] [--page N] [--size N]` | 本人座位预约与违约记录 |
+| `cuc lib seats layout ROOM_ID` | 查询区域座位几何布局（不代表实时占用） |
 | `cuc lib spaces [--date YYYY-MM-DD] [--venue NAME\|all] [--type TEXT] [--room TEXT] [--free]` | 研讨间/视听间/静音舱可预约时段（`--free` 仅看有空余时段） |
 | `cuc lib spaces my [--type all\|reservations\|breach\|black] [--page N] [--size N]` | 本人空间预约、违约与黑名单记录 |
 | `cuc lib db [--type all\|chinese\|foreign\|trial] [--search TEXT] [--page N] [--size N]` | 数据库导航，默认每页 20 个 |

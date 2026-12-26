@@ -32,6 +32,7 @@
 | action | HTTP | 参数（* 必填） |
 | --- | --- | --- |
 | list | `GET /lib/seats/list` | `date:str`，`floor:str` |
+| layout | `GET /lib/seats/layout` | `id*:str` |
 | my | `GET /lib/seats/my` | `type:all/current/history/breach`，`page:int 1..`，`size:int 1..100` |
 
 ### `cuc_library_space`
