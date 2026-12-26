@@ -18,6 +18,7 @@
 | todo | `GET /lms/todo` | `course:str` |
 | activity | `GET /lms/activity` | `id*:str`，`course:str`，`type:str` |
 | upload | `GET /lms/upload` | `id*:str` |
+| knowledge | `GET /lms/knowledge` | `course*:str` |
 | notices | `GET /lms/notices` | `course:str`，`size:int 1..100` |
 | notice | `GET /lms/notice` | `course*:str`，`id*:str` |
 | scores | `GET /lms/scores` | `course:str` |

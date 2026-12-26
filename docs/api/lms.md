@@ -14,6 +14,7 @@
 | 待办列表 | `cuc lms todo [--course ID\|关键词]` | `GET /lms/todo` | `todo` |
 | 活动或考试详情 | `cuc lms activity ID [--course ID\|关键词] [--type exam]` | `GET /lms/activity/{id}` | `activity` |
 | 附件链接 | `cuc lms upload ID` | `GET /lms/upload/{id}` | `upload` |
+| 课程知识树 | `cuc lms knowledge COURSE` | `GET /lms/knowledge?course=...` | `knowledge` |
 | 课程公告列表 | `cuc lms notices [--course ID\|关键词] [--size N]` | `GET /lms/notices` | `notices` |
 | 单条公告正文 | `cuc lms notice COURSE BULLETIN_ID` | `GET /lms/notice/{course}/{id}` 或 Query 传参 | `notice` |
 | 课程成绩 | `cuc lms scores [--course ID\|关键词]` | `GET /lms/scores` | `scores` |
@@ -102,3 +103,7 @@
   - **未登录**（无 `session.json`）：仅允许不带 `page`/`size`/`search` 调用匿名热门与最新接口，返回 `{ authenticated: false, hot, latest }`。传入分页或搜索参数会返回 `AUTH_REQUIRED`。
   - **已登录**：搜索全量公开课，返回 `{ authenticated: true, courses, total, page, pageSize }`。
   - 课程条目字段：`id`、`name`、`studentCount`、`startDate`、`endDate`、`status`、`isStarted`、`isClosed`、`cover`。
+
+### `lms knowledge` — 本人课程知识树
+
+使用课程 ID 或名称关键词从本人课程列表选择课程，先查询知识图谱是否存在，再读取节点。返回 `{ courseId, exists, items }`；节点为 `{ id, name, cognitiveDimension, children }`，递归保留父子层级。无图谱时 `exists=false` 且 `items=[]`。不返回掌握率、完成度、排名、考试试题或其他学生信息。
