@@ -14,6 +14,7 @@ const LIBRARY_USAGE = [
   '  cuc lib status',
   '  cuc lib seats [--date YYYY-MM-DD] [--floor FLOOR]',
   '  cuc lib seats my [--type all|current|history|breach] [--page N] [--size N]',
+  '  cuc lib seats layout ROOM_ID',
   '  cuc lib spaces [--date YYYY-MM-DD] [--venue NAME|all] [--type TEXT] [--room TEXT] [--free]',
   '  cuc lib spaces my [--type all|reservations|breach|black] [--page N] [--size N]',
   '  cuc lib db [--type all|chinese|foreign|trial] [--search TEXT] [--page N] [--size N]',
@@ -500,11 +501,29 @@ async function seatsMy(flags) {
   }
 }
 
+async function seatsLayout(positionals, flags) {
+  const id = positionals[3] || flags.id;
+  if (typeof id !== 'string' || !id.trim()) {
+    throw new CUCError(CODES.INVALID_PARAM, '用法：cuc lib seats layout 区域ID');
+  }
+  const session = requireSession();
+  const data = await libClientFor(LibrarySeatClient, 'libSeat', session).layout(id);
+  if (flags.json) return Out.printJson(data);
+  Out.printTitle(data.area.name + ' 座位布局');
+  Out.printKeyValues([
+    ['楼层', data.area.floorName || '-'],
+    ['座位图元', String(data.seats.length)],
+    ['区域总座位', countText(data.area.totalSeats)]
+  ]);
+  Out.printStatus('布局仅含静态座位坐标；完整数据请使用 --json，不代表实时占用。');
+}
+
 async function handleSeats(positionals, flags) {
   const action = positionals[2];
   if (!action || action === 'list') return seatsList(flags);
   if (action === 'my') return seatsMy(flags);
-  throw new CUCError(CODES.INVALID_PARAM, '未知座位预约命令：' + action + '（支持 list、my）');
+  if (action === 'layout') return seatsLayout(positionals, flags);
+  throw new CUCError(CODES.INVALID_PARAM, '未知座位预约命令：' + action + '（支持 list、my、layout）');
 }
 
 async function spacesList(flags) {

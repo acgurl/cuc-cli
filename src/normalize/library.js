@@ -617,6 +617,49 @@ function normalizeSpaceBlacklist(raw) {
   };
 }
 
+// The upstream data can be a JSON object followed by a non-JSON trailer.
+// Scan the first balanced object without evaluating any text or following image URLs.
+function normalizeSeatLayout(raw) {
+  let layout = raw;
+  if (typeof raw === 'string') {
+    const source = raw.trimStart();
+    if (source[0] !== '{' || source.length > 16 * 1024 * 1024) return null;
+    let depth = 0;
+    let quoted = false;
+    let escaped = false;
+    let end = -1;
+    for (let i = 0; i < source.length; i++) {
+      const ch = source[i];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') quoted = false;
+      } else if (ch === '"') quoted = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) { end = i + 1; break; }
+    }
+    if (end < 0) return null;
+    try { layout = JSON.parse(source.slice(0, end)); } catch (_) { return null; }
+  }
+  if (!layout || !Array.isArray(layout.objects)) return null;
+  const seats = layout.objects.filter(item => item && item.seat && typeof item.seat === 'object' &&
+      [item.left, item.top, item.width, item.height].every(Number.isFinite) &&
+      item.width > 0 && item.height > 0)
+    .map(item => ({
+      label: textOrNull(item.seat.label) || textOrNull(item.seat.name),
+      direction: textOrNull(item.seat.direction),
+      left: item.left,
+      top: item.top,
+      width: item.width,
+      height: item.height,
+      scaleX: Number.isFinite(item.scaleX) ? item.scaleX : 1,
+      scaleY: Number.isFinite(item.scaleY) ? item.scaleY : 1,
+      angle: Number.isFinite(item.angle) ? item.angle : 0,
+      power: typeof item.seat.power === 'boolean' ? item.seat.power : null
+    }));
+  return { objectCount: layout.objects.length, seats };
+}
+
 module.exports = {
   OPAC_ORIGIN,
   SEAT_STATUS_LABELS,
@@ -634,6 +677,7 @@ module.exports = {
   minutesToHHMM,
   computeFreeSlots,
   normalizeSeatArea,
+  normalizeSeatLayout,
   normalizeSeatRecord,
   normalizeSeatBreach,
   normalizeSpaceRoom,

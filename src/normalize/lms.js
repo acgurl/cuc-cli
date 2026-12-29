@@ -239,6 +239,18 @@ function normalizeLmsPublicCourse(raw) {
   };
 }
 
+function normalizeLmsKnowledgeNode(raw) {
+  const node = raw || {};
+  return {
+    id: node.id === undefined || node.id === null ? null : String(node.id),
+    name: plainText(node.name),
+    cognitiveDimension: textOrNull(node.cognitive_dimension),
+    children: (Array.isArray(node.children) ? node.children : [])
+      .filter(child => child && typeof child === 'object' && !Array.isArray(child))
+      .map(normalizeLmsKnowledgeNode)
+  };
+}
+
 module.exports = {
   plainText,
   normalizeLmsCourse,
@@ -253,5 +265,6 @@ module.exports = {
   normalizeLmsScoreItem,
   normalizeLmsScoreGroup,
   normalizeLmsVideoScore,
-  normalizeLmsPublicCourse
+  normalizeLmsPublicCourse,
+  normalizeLmsKnowledgeNode
 };

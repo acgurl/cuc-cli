@@ -288,7 +288,7 @@
   - `POST` 请求额外附加：`Content-Type: application/json; charset=UTF-8`、`X-Requested-With: XMLHttpRequest`
 - **错误识别**：非 `2xx` HTTP 状态码，或 JSON 中 `meta.code !== 200` / 存在 `error` / `message` 字段。
 
-### 3.2 已实现接口清单（共 16 个）
+### 3.2 已实现接口清单（不含登录入口）
 
 | 方法 | 路径 | 参数（Query / JSON Body） | 认证 | 原始返回核心字段 |
 | --- | --- | --- | --- | --- |
@@ -299,6 +299,8 @@
 | `GET` | `/api/uploads/{id}/blob` | 附件 `id` | 需登录 | 读取 3xx `Location`，相对路径按请求地址解析；登录重定向不作为下载链接。客户端不跟随下载 |
 | `GET` | `/api/courses/{courseId}` | 路径参数 `courseId` | 需登录 | 单个课程对象，字段同 `my-courses` 单项 |
 | `GET` | `/api/courses/{courseId}/modules` | 路径参数 `courseId` | 需登录 | `modules[]`（`id`, `name`, `sort`, `is_hidden`, `syllabuses[]` 含 `id`, `summary`, `teaching_type`, `teaching_week`） |
+| `GET` | `/api/course/{courseId}/knowledge-nodes/exists` | 本人课程 ID | 需登录 | `{ exists: boolean }` |
+| `GET` | `/api/course/{courseId}/knowledge-nodes` | 本人课程 ID | 需登录 | `items[]`（`id`, `name`, `cognitive_dimension`, `children[]`），客户端仅保留知识树必要字段 |
 | `GET` | `/api/courses/{courseId}/bulletins` | 路径参数 `courseId` | 需登录 | `bulletins[]`（`id`, `title`, `created_at`, `start_time`, `end_time`, `content` HTML, `uploads[]`） |
 | `GET` | `/api/courses/{courseId}/bulletins/{bulletinId}` | 路径参数 `courseId`, `bulletinId` | 需登录 | 单个公告对象 |
 | `GET` | `/api/courses/{courseId}/activities` | Query: `page`, `page_size` | 需登录 | `activities[]`（`id`, `title`, `type`, `module_id`, `start_time`, `end_time`, `deadline`, `is_closed`, `score_percentage`, `score_published`, `uploads[]`, `data.description` HTML） |
@@ -428,6 +430,7 @@
 | --- | --- | --- |
 | `/static/frontApi/res/buildingFloorDate` | `{}` | `buildings[]`（`id`, `name`）、`dates[]`（可选日期 `YYYY-MM-DD` 数组） |
 | `/static/frontApi/res/findRoomDuration/{buildingId}/{date}` | `{ beginMinute: -1, currentPage: 1, endMinute: 0, floorId: "", minMinute: 0, pageSize: 100, power: false, roomType: false, sortField: "", sortType: "", windows: false }` | `pageList[]`：`id`, `buildingId`, `buildingName`, `floorId`, `floorName`, `floorNameE`, `name`, `type`, `seatTotal`, `seatFree`, `seatLock`, `seatPower`, `seatWindows`, `seatComputer`, `enabled` |
+| `/static/frontApi/res/querySeatLayout/{roomId}/0` | `{}`；从区域列表取得 `roomId` | `data` 为 JSON 对象或带尾部附加标记的 JSON 字符串；只提取座位几何、标签、电源标记，不返回图片或人员数据 |
 | `/static/frontApi/user/currentUseMake` | `{}` | 当前有效预约单对象（无则为空/null）：`id`, `receipt`, `location`, `seatLabel`, `makeDateStr`, `makeBeginStr`, `makeEndStr`, `actualStr`, `awayRange`, `status` |
 | `/static/frontApi/user/lastMake` | `{}` | 最近预约记录数组（字段同上） |
 | `/static/frontApi/user/history/{page}/{size}` | `{}` | `{ count, list: [...] }`（字段同上） |

@@ -169,10 +169,12 @@ CUC_SERVER_KEY="your-secret-key" npm run server
 | 访客门户 | `GET /visitor/my`、`GET /visitor/pending`、`GET /visitor/show/{id}`、`GET /visitor/info` | `status`、`keyword`、`from`、`to`、`page`、`size`、`all` |
 | 畅课 | `GET /lms/courses`、`GET /lms/todo`、`GET /lms/notices`、`GET /lms/notice/{course}/{id}`、`GET /lms/scores`、`GET /lms/exams`、`GET /lms/course/{id}`、`GET /lms/public` | `term`、`course`、`search`、`page`、`size`、`all` |
 | 畅课待办与附件 | `GET /lms/activity/{id}`、`GET /lms/upload/{id}` | 详情可传 `course`，考试传 `type=exam&course=课程ID`；附件 ID 换临时链接，不代理下载 |
+| 畅课知识树 | `GET /lms/knowledge?course={course}` | `course` 必填（本人课程 ID 或名称关键词） |
 | 图书馆门户 | `GET /lib/status`、`GET /lib/db`、`GET /lib/db/show/{id}`、`GET /lib/news` | `type`、`search`、`page`、`size` |
 | 馆藏检索 | `GET /lib/book/search`、`GET /lib/book/show/{id}` | `keyword`、`field`、`page`、`size` |
 | 个人借阅 | `GET /lib/book/my`、`GET /lib/book/history` | 另需统一认证，`page`、`size`（1–20） |
 | 座位预约 | `GET /lib/seats`、`GET /lib/seats/list`、`GET /lib/seats/my` | `date`、`floor`、`type`、`page`、`size` |
+| 座位布局 | `GET /lib/seats/layout?id={roomId}` | `id` 为座位区域 ID；仅静态布局 |
 | 空间预约 | `GET /lib/spaces`、`GET /lib/spaces/list`、`GET /lib/spaces/my` | `date`、`venue`、`type`、`room`、`free`、`page`、`size` |
 | 空闲教室 | `GET /room/free`、`GET /room/show` | `date`、`building`、`period`、`room` |
 | 校园网 | `GET /net/status`、`GET /net/devices`、`GET /net/profile`、`GET /net/mac`、`GET /net/packages`、`GET /net/suspension`、`GET /net/auth-log`、`GET /net/detail-log`、`GET /net/pay-log` | `from`、`to`、`type`、`page`、`size`、`all` |

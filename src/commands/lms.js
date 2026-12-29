@@ -36,6 +36,7 @@ const LMS_USAGE = [
   '  cuc lms todo [--course ID|关键词]',
   '  cuc lms activity ID [--course ID|关键词] [--type exam]',
   '  cuc lms upload ID',
+  '  cuc lms knowledge COURSE',
   '  cuc lms notices [--course ID|关键词] [--size N]',
   '  cuc lms notice COURSE BULLETIN_ID',
   '  cuc lms scores [--course ID|关键词]',
@@ -574,11 +575,32 @@ async function publicCourses(flags) {
   printPublicCourses(data.courses);
 }
 
+async function knowledgeNodes(client, flags, positionals) {
+  const target = positionals[2] || flags.course;
+  if (typeof target !== 'string' || !target.trim()) {
+    throw new CUCError(CODES.INVALID_PARAM, '用法：cuc lms knowledge 课程ID或名称');
+  }
+  const courseId = await resolveCourse(client, target);
+  const result = await client.knowledgeNodes(courseId);
+  if (flags.json) return Out.printJson(result);
+  Out.printTitle('课程知识树');
+  if (!result.exists) return Out.printStatus('该课程未配置知识图谱');
+  if (!result.items.length) return Out.printStatus('知识图谱暂无节点');
+  function print(nodes, depth) {
+    for (const node of nodes) {
+      Out.printStatus('  '.repeat(depth) + '· ' + (node.name || '-'));
+      print(node.children, depth + 1);
+    }
+  }
+  print(result.items, 0);
+}
+
 const SUBCOMMANDS = {
   courses: courseList,
   todo: todoList,
   activity: activityDetail,
   upload: uploadLink,
+  knowledge: knowledgeNodes,
   notices: notices,
   notice: noticeDetail,
   scores: scores,

@@ -6,6 +6,7 @@ const { CUCError, CODES, authRequired } = require('./errors');
 const { isDateString, isSsoUrl } = require('./util');
 const {
   normalizeSeatArea,
+  normalizeSeatLayout,
   normalizeSeatRecord,
   normalizeSeatBreach
 } = require('./normalize/library');
@@ -298,6 +299,25 @@ class LibrarySeatClient {
   /**
    * 查询本人座位预约记录（当前生效、最近预约、历史预约、违约记录）。
    */
+  async layout(roomId) {
+    const target = String(roomId || '').trim();
+    if (!target) throw new CUCError(CODES.INVALID_PARAM, '需要座位区域 ID 或完整名称');
+    const areas = await this.areas({});
+    const found = areas.items.filter(area => area.enabled && area.id &&
+      (area.id === target || area.name === target));
+    if (found.length !== 1) throw new CUCError(CODES.INVALID_PARAM, '请从座位区域列表选择唯一的可用区域 ID');
+    const room = found[0];
+    const raw = await this.post('/static/frontApi/res/querySeatLayout/' +
+      encodeURIComponent(room.id) + '/0', {}, '座位布局');
+    const data = normalizeSeatLayout(raw);
+    if (!data) throw new CUCError(CODES.UPSTREAM_ERROR, '座位布局响应格式异常');
+    return {
+      area: { id: room.id, name: room.name, floorName: room.floorName, totalSeats: room.totalSeats },
+      objectCount: data.objectCount,
+      seats: data.seats
+    };
+  }
+
   async records(options) {
     const opts = options || {};
     const type = opts.type || 'all';

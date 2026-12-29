@@ -84,10 +84,10 @@ CUC_SERVER_KEY=<KEY> CUC_MCP_KEY=<MCP_KEY> node mcp/bin/cuc-mcp.js --http
 | `cuc_notice` | `/notice` | `list`、`show`、`columns` | `column`、`search`、`unread`、`page`、`size`、`all`、`id`（`show` 必填） |
 | `cuc_portal` | `/portal` | `summary`、`todo`、`schedule`、`services`、`profile` | `search`、`category` |
 | `cuc_visitor` | `/visitor` | `my`、`pending`、`show`、`info` | `status`、`keyword`、`from`、`to`、`page`、`size`、`all`、`id`（`show` 必填） |
-| `cuc_lms` | `/lms` | `courses`、`todo`、`activity`、`upload`、`notices`、`notice`、`scores`、`exams`、`course`、`public` | `term`、`course`（`notice` 和 `type=exam` 必填）、`type`、`id`（`notice`/`course`/`activity`/`upload` 必填）、`search`、`page`、`size`、`all` |
+| `cuc_lms` | `/lms` | `courses`、`todo`、`activity`、`upload`、`knowledge`、`notices`、`notice`、`scores`、`exams`、`course`、`public` | `term`、`course`（`notice`、`knowledge` 和 `type=exam` 必填）、`type`、`id`（`notice`/`course`/`activity`/`upload` 必填）、`search`、`page`、`size`、`all` |
 | `cuc_library` | `/lib` | `status`、`db`、`news` | `id`、`type`、`search`、`page`、`size` |
 | `cuc_library_book` | `/lib/book` | `search`、`show`、`my`、`history` | `keyword`（`search` 必填）、`field`、`page`、`size`（`my`/`history` 上限 20，需统一认证）、`id`（`show` 必填） |
-| `cuc_library_seat` | `/lib/seats` | `list`、`my` | `date`、`floor`、`type`、`page`、`size` |
+| `cuc_library_seat` | `/lib/seats` | `list`、`layout`、`my` | `date`、`floor`、`id`（`layout` 必填）、`type`、`page`、`size` |
 | `cuc_library_space` | `/lib/spaces` | `list`、`my` | `date`、`venue`、`type`、`room`、`free`、`page`、`size` |
 | `cuc_room` | `/room` | `free`、`show` | `date`、`building`、`period`、`room`（`show` 必填） |
 | `cuc_net` | `/net` | `status`、`devices`、`profile`、`mac`、`packages`、`suspension`、`auth-log`、`detail-log`、`pay-log` | `from`、`to`、`type`、`page`、`size`、`all` |

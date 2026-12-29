@@ -197,3 +197,75 @@ test('图书馆 engine2 兼容扁平数据、原始字符串；门户兼容二�
   assert.deepEqual(result.admin.items.map(item => item.title), ['审批', '登记']);
   assert.equal(result.totalCount, 2);
 });
+
+test('knowledge tree is restricted to enrolled courses and exposes only learning hierarchy', async t => {
+  session(t);
+  const urls = [];
+  let exists = true;
+  t.mock.method(global, 'fetch', async url => {
+    urls.push(url);
+    if (url === lms + '/login?next=/user/index') return redirect('/user/index');
+    if (url === lms + '/user/index') return new Response('ok');
+    if (url === lms + '/api/my-courses') return Response.json({ courses: [{ id: 17, name: 'Linear algebra' }] });
+    if (url === lms + '/api/course/17/knowledge-nodes/exists') return Response.json({ exists });
+    if (url === lms + '/api/course/17/knowledge-nodes') return Response.json({ items: [
+      { id: 1, name: 'Matrices', mastery_rank: 4, completeness_rate: 90, student_id: 'synthetic',
+        cognitive_dimension: 'understand', children: [{ id: 2, name: '<b>Determinants</b>', children: [] }] }
+    ] });
+    throw new Error('unexpected request');
+  });
+  const result = await call('cuc_lms', { action: 'knowledge', course: '17' });
+  assert.deepEqual(result, { courseId: '17', exists: true, items: [
+    { id: '1', name: 'Matrices', cognitiveDimension: 'understand', children: [
+      { id: '2', name: 'Determinants', cognitiveDimension: null, children: [] }
+    ] }
+  ] });
+  exists = false;
+  const before = urls.filter(u => u.endsWith('/knowledge-nodes')).length;
+  assert.deepEqual(await call('cuc_lms', { action: 'knowledge', course: '17' }), { courseId: '17', exists: false, items: [] });
+  assert.equal(urls.filter(u => u.endsWith('/knowledge-nodes')).length, before);
+  const client = new LmsClient(null);
+  client.allCourses = async () => [{ id: 17 }];
+  client.request = async () => { throw new Error('must not query an unenrolled course'); };
+  await assert.rejects(client.knowledgeNodes(18), { code: 'INVALID_PARAM' });
+});
+
+test('seat layout via MCP and HTTP returns only geometry for a listed room', async t => {
+  session(t);
+  store.runWithProfile('reader', () => {
+    const mockSession = store.loadSession();
+    store.saveSession(mockSession.jar, { tokens: { libSeat: { token: 'mock', hmac: 0 } } });
+  });
+  const urls = [];
+  const base = 'https://wxlib.cuc.edu.cn/jsq';
+  const ok = data => Response.json({ status: true, code: 200, data });
+  t.mock.method(global, 'fetch', async url => {
+    urls.push(url);
+    if (url === base + '/static/frontApi/res/buildingFloorDate') {
+      return ok({ buildings: [{ id: 'b1', name: 'Library' }], dates: ['2026-12-26'] });
+    }
+    if (url === base + '/static/frontApi/res/findRoomDuration/b1/2026-12-26') {
+      return ok({ pageList: [{ id: 'r2', name: 'Reading room', floorName: '2F', seatTotal: 1 }] });
+    }
+    if (url === base + '/static/frontApi/res/querySeatLayout/r2/0') {
+      return ok(JSON.stringify({ objects: [
+        { type: 'image', left: 3, top: 4, width: 5, height: 6, scaleX: 2, angle: 30, src: 'https://example.invalid/',
+          seat: { label: 'A{1}', direction: 'N', power: true, id: 'internal', userName: 'synthetic' } },
+        { type: 'image', src: 'https://example.invalid/background' }
+      ], backgroundImage: { src: 'https://example.invalid/' } }) + '_trailer_{}');
+    }
+    throw new Error('unexpected request');
+  });
+  const result = await call('cuc_library_seat', { action: 'layout', id: 'r2' });
+  assert.deepEqual(result, { area: { id: 'r2', name: 'Reading room', floorName: '2F', totalSeats: 1 },
+    objectCount: 2, seats: [{ label: 'A{1}', direction: 'N', left: 3, top: 4, width: 5, height: 6,
+      scaleX: 2, scaleY: 1, angle: 30, power: true }] });
+  assert.equal(urls.at(-1), base + '/static/frontApi/res/querySeatLayout/r2/0');
+  const { LibrarySeatClient } = require('../src/library-seat');
+  const client = new LibrarySeatClient({});
+  client.areas = async () => ({ items: [{ id: 'r2', enabled: true, name: 'Reading room' }] });
+  client.post = async () => { throw new Error('must not query unknown area'); };
+  await assert.rejects(client.layout('r3'), { code: 'INVALID_PARAM' });
+  client.post = async () => '{"objects":[';
+  await assert.rejects(client.layout('r2'), { code: 'UPSTREAM_ERROR' });
+});

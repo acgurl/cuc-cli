@@ -26,6 +26,7 @@
 | 借阅历史 | `cuc lib book history [--page N] [--size N]` | `GET /lib/book/history` | `cuc_library_book` / `history` |
 | 座位实时空座 | `cuc lib seats [--date YYYY-MM-DD] [--floor FLOOR]` | `GET /lib/seats` 或 `/lib/seats/list` | `cuc_library_seat` / `list` |
 | 本人座位记录 | `cuc lib seats my [--type all\|current\|history\|breach] [--page N] [--size N]` | `GET /lib/seats/my` | `cuc_library_seat` / `my` |
+| 座位布局 | `cuc lib seats layout ROOM_ID` | `GET /lib/seats/layout?id=...` | `cuc_library_seat` / `layout` |
 | 空间可预约时段 | `cuc lib spaces [--date YYYY-MM-DD] [--venue NAME\|all] [--type TEXT] [--room TEXT] [--free]` | `GET /lib/spaces` 或 `/lib/spaces/list` | `cuc_library_space` / `list` |
 | 本人空间记录 | `cuc lib spaces my [--type all\|reservations\|breach\|black] [--page N] [--size N]` | `GET /lib/spaces/my` | `cuc_library_space` / `my` |
 
@@ -125,3 +126,7 @@
   - `reservations.items[]`：`id`、`roomId`、`roomName`、`seatNo`、`date`、`startTime`、`endTime`、`status`、`statusLabel`、`signStatus`、`participants`（`[{ name, studentId, isMaster }]`，人员名字与学号默认脱敏）。
   - `breach.items[]`：`id`、`reservationId`、`roomName`、`date`、`startTime`、`endTime`、`createdAt`、`reason`。
   - `black.items[]`：`id`、`createdAt`、`endDate`、`reason`。
+
+### `lib seats layout` — 区域座位布局
+
+先使用 `cuc lib seats --json` 获取区域 ID，再查询该区域的布局。返回 `{ area, objectCount, seats }`，其中 `area` 含区域 ID、名称、楼层和上游总座数；`seats[]` 含 `label`, `direction`, `left`, `top`, `width`, `height`, `scaleX`, `scaleY`, `angle`, `power`。上游布局可能是带尾部附加标记的 JSON 字符串，客户端只解析首个完整 JSON 对象，不返回图片 URL、背景图、预约人员、内部 seat ID 或其它原始字段。座位布局不表示实时占用，不提供预约操作。
