@@ -1,6 +1,6 @@
 # MCP 工具与传输协议规范（`cuc-mcp`）
 
-`cuc-mcp`（位于 `mcp/`）是基于 Node.js 内置模块实现的零依赖 MCP 服务端。它通过调用上游网关 `cuc-server` 向 AI 客户端暴露 **21 个工具**（包含认证工具 `cuc_auth`、多用户配置管理工具 `cuc_profile` 和 19 个只读查询工具）。
+`cuc-mcp`（位于 `mcp/`）是基于 Node.js 内置模块实现的零依赖 MCP 服务端。它通过调用上游网关 `cuc-server` 向 AI 客户端暴露 **22 个工具**（包含认证工具 `cuc_auth`、多用户配置管理工具 `cuc_profile` 和 20 个只读查询工具）。
 
 ## 一键托管启动（`cuc mcp`）
 
@@ -67,9 +67,9 @@ CUC_SERVER_KEY=<KEY> CUC_MCP_KEY=<MCP_KEY> node mcp/bin/cuc-mcp.js --http
 3. **HTTP 连接 / 会话级**：客户端在请求头携带 `X-CUC-Profile: <name>` 或在 URL 上携带 `?profile=<name>`（可在 `initialize` 或 `/sse` 建连时绑定会话默认配置，单次请求的 header/query 或工具参数 `profile` 优先级更高）。
 4. **进程默认级**：启动 `cuc-mcp` 时通过 `--profile <name>` 或环境变量 `CUC_PROFILE=<name>` 指定默认配置。
 
-## MCP 工具完整清单（共 21 个）
+## MCP 工具完整清单（共 22 个）
 
-[工具与参数定义](../mcp/src/catalog.js) 由 MCP 和 [校园 Skill](../skills/cuc-campus/SKILL.md) 共用，[请求映射](../mcp/src/tools.js) 负责校验与路由。单用户模式下除 `cuc_status` 和 `cuc_request` 外，其余 19 个工具均要求必填参数 `action`；除 `cuc_profile` 外，所有工具均支持可选参数 `profile`。多租户模式隐藏 `cuc_auth`、`cuc_profile`、`cuc_request`，其余 18 个工具不接受 `profile` 参数。
+[工具与参数定义](../mcp/src/catalog.js) 由 MCP 和 [校园 Skill](../skills/cuc-campus/SKILL.md) 共用，[请求映射](../mcp/src/tools.js) 负责校验与路由。单用户模式下除 `cuc_status` 和 `cuc_request` 外，其余 20 个工具均要求必填参数 `action`；除 `cuc_profile` 外，所有工具均支持可选参数 `profile`。多租户模式隐藏 `cuc_auth`、`cuc_profile`、`cuc_request`，其余 19 个工具不接受 `profile` 参数。
 
 | 工具名 | 映射 HTTP 前缀 | 支持 `action` | 参数清单（`*` 为必填） |
 | --- | --- | --- | --- |
@@ -90,6 +90,7 @@ CUC_SERVER_KEY=<KEY> CUC_MCP_KEY=<MCP_KEY> node mcp/bin/cuc-mcp.js --http
 | `cuc_library_seat` | `/lib/seats` | `list`、`layout`、`my` | `date`、`floor`、`id`（`layout` 必填）、`type`、`page`、`size` |
 | `cuc_library_space` | `/lib/spaces` | `list`、`my` | `date`、`venue`、`type`、`room`、`free`、`page`、`size` |
 | `cuc_room` | `/room` | `free`、`show` | `date`、`building`、`period`、`room`（`show` 必填） |
+| `cuc_lab` | `/lab` | `list`、`calendar`、`slots` | `search`、`page`、`size`、`id`（后两项必填）、`month`、`date` |
 | `cuc_net` | `/net` | `status`、`devices`、`profile`、`mac`、`packages`、`suspension`、`auth-log`、`detail-log`、`pay-log` | `from`、`to`、`type`、`page`、`size`、`all` |
 | `cuc_mail` | `/mail` | `status`、`unread`、`folders`、`list`、`show` | `folder`、`unread`、`search`、`page`、`size`、`all`、`id`（`show` 必填） |
 | `cuc_qrcode` | `/qrcode` | `show`、`info` | `scene`（`show` 可选；`show` 返回 `image` 内容块与脱敏 JSON 摘要） |

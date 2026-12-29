@@ -4,7 +4,7 @@
 
 1. **CLI 命令行**：`cuc <命令> [子命令] [选项]`，支持终端表格与 `--json` 结构化输出。
 2. **只读 HTTP 网关**（`cuc-server`）：将本地已登录会话包装为 `GET /<命令>/<子命令>?<选项>=<值>` 接口，固定返回脱敏后的 JSON。
-3. **MCP 服务**（`cuc-mcp`）：基于 `cuc-server` 封装 **21 个 MCP 工具**（含认证工具 `cuc_auth`、配置管理工具 `cuc_profile`、18 个业务只读工具与 1 个通用 `cuc_request`），支持 stdio、Streamable HTTP 与旧版 SSE。
+3. **MCP 服务**（`cuc-mcp`）：基于 `cuc-server` 封装 **22 个 MCP 工具**（含认证工具 `cuc_auth`、配置管理工具 `cuc_profile`、19 个业务只读工具与 1 个通用 `cuc_request`），支持 stdio、Streamable HTTP 与旧版 SSE。
 4. **归一化 JSON 模型**：将金智教务、TronClass 畅课、超星图书馆、汇文 OPAC、深澜校园网、网易企业邮、融合门户等异构上游统一为稳定字段结构。
 
 > [!IMPORTANT]
@@ -18,7 +18,7 @@
 | --- | --- |
 | [通用约定与安全模型](overview.md) | 会话文件、通用 CLI 选项、环境变量、错误码与退出码、隐私脱敏规则、分页与日期格式 |
 | [只读 HTTP 接口规范](http-api.md) | `cuc-server` 启动、鉴权、路径/参数映射规则、禁用列表、状态码与完整路由表 |
-| [MCP 工具与传输协议](mcp-api.md) | `cuc mcp` 一键托管、stdio / Streamable HTTP / SSE 端点，单用户 21 个、多租户 18 个工具 |
+| [MCP 工具与传输协议](mcp-api.md) | `cuc mcp` 一键托管、stdio / Streamable HTTP / SSE 端点，单用户 22 个、多租户 19 个工具 |
 | [Agent Skill 安装](../README.md#agent-skill) / [后端选择](../skills/cuc-campus/references/backends.md) | `cuc skill path`、`cuc skill install`，以及 CLI / HTTP / MCP 三种调用约定 |
 | [上游原始接口参考](upstream-api.md) | 本项目对接的中国传媒大学各上游系统原始 HTTP / RPC / HTML 接口、认证加密协议与字段规范 |
 
@@ -49,6 +49,7 @@
 | 空间预约 | `cuc lib spaces`（`space`） | `GET /lib/spaces*` | `cuc_library_space` | 统一认证（`session.json` + 换票令牌） |
 | 校园卡 | `cuc card` | `GET /card/*` | `cuc_card` | 统一认证（`session.json`） |
 | 空闲教室 | `cuc room`（`classroom`） | `GET /room/*` | `cuc_room` | 统一认证（`session.json`） |
+| 实验室开放预约 | `cuc lab` | `GET /lab/*` | `cuc_lab` | 列表公开；日历/时段统一认证，需 Chromium |
 | 校园网 | `cuc net`（`inet`、`network`） | `GET /net/*` | `cuc_net` | 独立登录（`inet.json`） |
 | 校内邮箱 | `cuc mail`（`email`） | `GET /mail/*` | `cuc_mail` | 独立会话（`mail.json`，可经统一认证续期） |
 | 信息门户 | `cuc portal` | `GET /portal/*` | `cuc_portal` | 统一认证（`session.json`） |

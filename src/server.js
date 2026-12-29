@@ -22,7 +22,7 @@ const ALLOWED_ROOTS = new Set([
   'status', 'tt', 'timetable', 'jw', 'card', 'activity', 'act',
   'msg', 'message', 'inbox', 'notice', 'notices', 'portal',
   'visitor', 'visit', 'lms', 'lib', 'library',
-  'room', 'classroom', 'net', 'inet', 'network', 'mail', 'email',
+  'room', 'classroom', 'lab', 'net', 'inet', 'network', 'mail', 'email',
   'qrcode', 'qr', 'idcode'
 ]);
 

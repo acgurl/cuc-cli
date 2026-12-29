@@ -11,7 +11,7 @@ test('工具列表覆盖全部命令', function () {
   const tools = listTools();
   assert.deepStrictEqual(
     tools.map(function (tool) { return tool.name; }),
-    ['cuc_status', 'cuc_auth', 'cuc_profile', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_notice', 'cuc_portal', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_library_seat', 'cuc_library_space', 'cuc_room', 'cuc_net', 'cuc_mail', 'cuc_qrcode', 'cuc_request']
+    ['cuc_status', 'cuc_auth', 'cuc_profile', 'cuc_timetable', 'cuc_jw', 'cuc_card', 'cuc_activity', 'cuc_message', 'cuc_notice', 'cuc_portal', 'cuc_visitor', 'cuc_lms', 'cuc_library', 'cuc_library_book', 'cuc_library_seat', 'cuc_library_space', 'cuc_room', 'cuc_lab', 'cuc_net', 'cuc_mail', 'cuc_qrcode', 'cuc_request']
   );
 
   const expected = {
@@ -378,7 +378,7 @@ test('initialize 回显协议版本并声明工具能力', async function () {
 test('tools/list 返回全部工具，ping 返回空结果', async function () {
   const handle = createMcp({ request: async function () { return {}; } });
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 21);
+  assert.strictEqual(list.result.tools.length, 22);
   const ping = await handle({ jsonrpc: '2.0', id: 3, method: 'ping' });
   assert.deepStrictEqual(ping.result, {});
 });
@@ -810,7 +810,7 @@ test('多租户强隔离：隐藏 cuc_auth/cuc_profile/cuc_request、移除 sche
   assert.strictEqual(names.includes('cuc_auth'), false);
   assert.strictEqual(names.includes('cuc_profile'), false);
   assert.strictEqual(names.includes('cuc_request'), false);
-  assert.strictEqual(tools.length, 18);
+  assert.strictEqual(tools.length, 19);
   tools.forEach(function (tool) {
     assert.strictEqual(Object.prototype.hasOwnProperty.call(tool.inputSchema.properties, 'profile'), false);
   });
@@ -830,7 +830,7 @@ test('多租户强隔离：隐藏 cuc_auth/cuc_profile/cuc_request、移除 sche
   });
 
   const listRes = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.strictEqual(listRes.result.tools.length, 18);
+  assert.strictEqual(listRes.result.tools.length, 19);
 
   const authBlocked = await handle({
     jsonrpc: '2.0',

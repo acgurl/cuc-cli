@@ -17,6 +17,7 @@ const { handleVisitor } = require('./commands/visitor');
 const { handleLms, LMS_USAGE } = require('./commands/lms');
 const { handleLibrary, LIBRARY_USAGE } = require('./commands/library');
 const { handleRoom, ROOM_USAGE } = require('./commands/room');
+const { handleLab, LAB_USAGE } = require('./commands/lab');
 const { handleNet, NET_USAGE } = require('./commands/net');
 const { handleMail, MAIL_USAGE } = require('./commands/mail');
 const { handleMcp, MCP_USAGE } = require('./commands/mcp');
@@ -153,6 +154,9 @@ function helpText() {
     '空闲教室（workflow.cuc.edu.cn）',
     ...ROOM_USAGE,
     '',
+    '实验室开放预约（lemdsys.cuc.edu.cn）',
+    ...LAB_USAGE,
+    '',
     '校园网（inet.cuc.edu.cn）',
     ...NET_USAGE,
     '',
@@ -216,6 +220,7 @@ const COMMANDS = {
   library: function (positionals, flags) { return handleLibrary(positionals, flags); },
   room: function (positionals, flags) { return handleRoom(positionals, flags); },
   classroom: function (positionals, flags) { return handleRoom(positionals, flags); },
+  lab: function (positionals, flags) { return handleLab(positionals, flags); },
   net: function (positionals, flags) { return handleNet(positionals, flags); },
   inet: function (positionals, flags) { return handleNet(positionals, flags); },
   network: function (positionals, flags) { return handleNet(positionals, flags); },

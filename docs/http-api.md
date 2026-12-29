@@ -177,6 +177,7 @@ CUC_SERVER_KEY="your-secret-key" npm run server
 | 座位布局 | `GET /lib/seats/layout?id={roomId}` | `id` 为座位区域 ID；仅静态布局 |
 | 空间预约 | `GET /lib/spaces`、`GET /lib/spaces/list`、`GET /lib/spaces/my` | `date`、`venue`、`type`、`room`、`free`、`page`、`size` |
 | 空闲教室 | `GET /room/free`、`GET /room/show` | `date`、`building`、`period`、`room` |
+| 实验室开放预约（只读） | `GET /lab/list`、`GET /lab/calendar`、`GET /lab/slots` | `search`、`page`、`size`；`id`、`month`；`id`、`date` |
 | 校园网 | `GET /net/status`、`GET /net/devices`、`GET /net/profile`、`GET /net/mac`、`GET /net/packages`、`GET /net/suspension`、`GET /net/auth-log`、`GET /net/detail-log`、`GET /net/pay-log` | `from`、`to`、`type`、`page`、`size`、`all` |
 | 校内邮箱 | `GET /mail/status`、`GET /mail/unread`、`GET /mail/folders`、`GET /mail/list`、`GET /mail/show/{id}` | `folder`、`unread`、`search`、`page`、`size`、`all` |
 | 校园身份二维码 | `GET /qrcode/show`、`GET /qrcode/info` | `scene` |
